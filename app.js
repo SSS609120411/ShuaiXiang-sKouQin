@@ -9,7 +9,7 @@
 
 /* ---------- 1. 音符工具 ---------- */
 var SEMIS = { C:0, 'C#':1, Db:1, D:2, 'D#':3, Eb:3, E:4, F:5, 'F#':6, Gb:6, G:7, 'G#':8, Ab:8, A:9, 'A#':10, Bb:10, B:11 };
-var NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+var NAMES = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 
 function noteToMidi(n) {
   var m = /^([A-G][#b]?)(-?\d)$/.exec(n);
@@ -19,10 +19,11 @@ function noteToMidi(n) {
 function midiToName(midi) {
   return NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
 }
-/* 简谱（以 C5 为“1”） */
+/* 简谱（tonic 为主音“1”的 MIDI，默认 C5=72） */
 var JIANPU_DEGS = [1,1,2,2,3,4,4,5,5,6,6,7]; // 半音数 -> 音级
-function midiToJianpu(midi) {
-  var rel = midi - 72;
+function midiToJianpu(midi, tonic) {
+  var t = (tonic == null) ? 72 : tonic;
+  var rel = midi - t;
   var st = ((rel % 12) + 12) % 12;
   var deg = JIANPU_DEGS[st];
   var oct = Math.floor(rel / 12);          // 高八度 >0
@@ -62,6 +63,15 @@ function findNote(mode, midi) {
 }
 function keyLabel(dir, hole) {
   return dir === 'blow' ? BLOW_KEYS[hole] : DRAW_KEYS[hole];
+}
+/* 半音阶模式带推键找音：优先不用推键，其次按住推键（+1 半音） */
+function findNoteChromatic(midi) {
+  var L = getLayout('chromatic');
+  for (var h = 0; h < 10; h++) { if (L.blow[h] === midi) return { hole: h, dir: 'blow', slide: false }; }
+  for (var h2 = 0; h2 < 10; h2++) { if (L.draw[h2] === midi) return { hole: h2, dir: 'draw', slide: false }; }
+  for (var h3 = 0; h3 < 10; h3++) { if (L.blow[h3] === midi - 1) return { hole: h3, dir: 'blow', slide: true }; }
+  for (var h4 = 0; h4 < 10; h4++) { if (L.draw[h4] === midi - 1) return { hole: h4, dir: 'draw', slide: true }; }
+  return null;
 }
 
 /* ---------- 3. 音色引擎 ---------- */
@@ -284,6 +294,7 @@ var AudioEngine = {
 var mode = 'diatonic';
 var shiftDown = false, spaceDown = false, bendBtnDown = false;
 var currentSong = null, demoTimeouts = [], practicing = false, practiceIndex = 0, practiceTotal = 0;
+var songKeySemis = 0;   // 曲谱移调（0=C调；-7=F调跟原曲）
 
 /* ---------- 5. 曲谱数据（已移调至 C 调，C5=1，供 C 调口琴直接吹） ---------- */
 var SONGS = [
@@ -321,7 +332,12 @@ var SONGS = [
     id: 'wozai',
     name: '我只在乎你（选段）',
     bpm: 70,
-    meta: '邓丽君 · 主歌+副歌 · 简化版',
+    meta: '邓丽君 · 主歌+副歌 · 原曲F调 ♩≈70',
+    audio: '我只在乎你 口琴版 - 那年秋天的梦幻.mp3',
+    transposeOptions: [
+      { label: 'C调 · 适合本琴', semis: 0 },
+      { label: 'F调 · 原曲同调（半音阶）', semis: -7 }
+    ],
     phrases: [
       { lyric: '如果没有遇见你', notes: [['E5',0.5],['E5',0.5],['E5',0.5],['D5',0.5],['E5',1],['G5',0.5],['G5',0.5],['G5',2]] },
       { lyric: '我将会是在哪里', notes: [['A5',0.5],['A5',0.5],['A5',0.5],['G5',0.5],['E5',1],['A5',0.5],['G5',0.5],['G5',2]] },
@@ -438,6 +454,28 @@ function initUI() {
   window.addEventListener('blur', function () { releaseAllNotes(); shiftDown = spaceDown = false; });
 
   $('practiceReset').addEventListener('click', function () { startPractice(); });
+
+  // 调性切换
+  $('keySelect').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('.key-btn') : null;
+    if (!b) return;
+    songKeySemis = parseInt(b.getAttribute('data-semis'), 10);
+    stopDemo();
+    stopPractice();
+    renderSheet();
+  });
+
+  // 原曲播放器
+  var player = $('audioPlayer');
+  player.addEventListener('play', function () { stopDemo(); });
+  player.addEventListener('loadedmetadata', function () {
+    player.style.display = '';
+    $('audioHint').textContent = '';
+  });
+  player.addEventListener('error', function () {
+    player.style.display = 'none';
+    $('audioHint').textContent = '原曲文件没找到：本地使用时请确认 mp3 文件名与 app.js 里一致；部署到网上时需要把这个 mp3 一起上传（放公开仓库有版权风险，建议仅自己练习用）。';
+  });
 }
 
 function updateModeUI() {
@@ -498,6 +536,7 @@ function buildSongCards() {
       if (btn.getAttribute('data-act') === 'demo') toggleDemo(song, btn);
       else startPractice(song);
     } else {
+      if (currentSong !== song) songKeySemis = 0;
       currentSong = song;
       renderSheet();
     }
@@ -510,29 +549,35 @@ function selectCard(id) {
   });
 }
 
-/* 渲染曲谱（按当前模式给出孔位和按键） */
+/* 渲染曲谱（按当前模式和调性给出孔位和按键） */
 function renderSheet() {
   if (!sheetEl) return;
   if (!currentSong) {
     sheetEl.innerHTML = '<div class="tiny" style="align-self:center;color:var(--muted)">↑ 先选一首歌</div>';
+    renderKeySelect();
+    updateAudio();
     return;
   }
+  var tonic = 72 + songKeySemis;
   var html = '';
   var flat = [];
+  var gapCount = 0;
   currentSong.phrases.forEach(function (ph) {
     html += '<div class="phrase">';
     if (ph.lyric) html += '<div style="flex-basis:100%;font-size:13px;color:var(--muted);margin-bottom:2px">' + ph.lyric + '</div>';
     ph.notes.forEach(function (n) {
-      var midi = noteToMidi(n[0]);
-      var jp = midiToJianpu(midi);
-      var pos = findNote(mode, midi);
+      var midi = noteToMidi(n[0]) + songKeySemis;
+      var jp = midiToJianpu(midi, tonic);
+      var pos = (mode === 'chromatic') ? findNoteChromatic(midi) : findNote(mode, midi);
       var dot = jp.oct > 0 ? '<span class="dot">˙</span>' : (jp.oct < 0 ? '<span class="dot">.</span>' : '');
       var info;
       if (pos) {
         var cls = pos.dir === 'blow' ? 'bl' : 'dr';
         var dirTxt = pos.dir === 'blow' ? '吹' : '吸';
-        info = '<span class="' + cls + '">' + dirTxt + '·' + (pos.hole + 1) + '孔·' + keyLabel(pos.dir, pos.hole) + '</span>';
+        info = '<span class="' + cls + '">' + dirTxt + '·' + (pos.hole + 1) + '孔·' + keyLabel(pos.dir, pos.hole) + '</span>'
+          + (pos.slide ? '<br><span style="color:#ffd166">＋推键</span>' : '');
       } else {
+        gapCount++;
         info = '<span style="color:#ff9d9d">无此音</span>';
       }
       html += '<div class="chip" data-midi="' + midi + '">'
@@ -543,9 +588,48 @@ function renderSheet() {
     });
     html += '</div>';
   });
+  if (gapCount > 0) {
+    html = '<div class="sheet-warn">⚠️ 当前调性有 ' + gapCount + ' 个音在十孔口琴上吹不出来——点击上方切到「半音阶口琴」模式，即可跟原曲同调演奏</div>' + html;
+  }
   sheetEl.innerHTML = html;
   sheetEl._flat = flat;
   practiceTotal = flat.length;
+  renderKeySelect();
+  updateAudio();
+}
+
+function renderKeySelect() {
+  var sel = $('keySelect');
+  if (!sel) return;
+  var opts = currentSong && currentSong.transposeOptions ? currentSong.transposeOptions : null;
+  if (!opts || opts.length < 2) { sel.hidden = true; sel.innerHTML = ''; return; }
+  sel.hidden = false;
+  var html = '<span class="tiny">调性：</span>';
+  opts.forEach(function (o) {
+    html += '<button class="key-btn' + (o.semis === songKeySemis ? ' active' : '') + '" data-semis="' + o.semis + '">' + o.label + '</button>';
+  });
+  sel.innerHTML = html;
+}
+
+/* 原曲试听播放器 */
+var audioLoadedFor = null;
+function updateAudio() {
+  var panel = $('songAudio'), player = $('audioPlayer'), meta = $('audioMeta');
+  if (!panel) return;
+  if (currentSong && currentSong.audio) {
+    panel.hidden = false;
+    meta.textContent = currentSong.id === 'wozai' ? '（自动检测：F大调 · 速度约70 · 4分09秒）' : '';
+    if (audioLoadedFor !== currentSong.id) {
+      audioLoadedFor = currentSong.id;
+      player.style.display = '';
+      $('audioHint').textContent = '';
+      player.src = encodeURI(currentSong.audio);
+    }
+  } else {
+    panel.hidden = true;
+    if (player.src) { player.pause(); player.removeAttribute('src'); }
+    audioLoadedFor = null;
+  }
 }
 
 /* 试听（自动演奏） */
@@ -554,6 +638,7 @@ function toggleDemo(song, btn) {
     stopDemo();
     return;
   }
+  if (currentSong !== song) songKeySemis = 0;
   currentSong = song;
   stopPractice();
   stopDemo();
@@ -620,7 +705,8 @@ function clearChipCurrent() {
 
 /* 跟练 */
 function startPractice(song) {
-  if (song) currentSong = song;
+  if (song && currentSong !== song) { currentSong = song; songKeySemis = 0; }
+  else if (song) currentSong = song;
   stopDemo();
   renderSheet();
   practicing = true;
@@ -685,7 +771,10 @@ function startNote(hole, dir, id) {
   applyMods();
   updateHoleUI();
   updateNowPlaying();
-  onPracticeNote(midi);
+  // 跟练按“实际发音”比对：半音阶按住推键时实际音高 +1 半音
+  var eff = midi;
+  if (mode === 'chromatic' && (spaceDown || bendBtnDown)) eff = midi + 1;
+  onPracticeNote(eff);
 }
 
 function releaseNote(id) {
@@ -794,8 +883,8 @@ if (typeof document !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     noteToMidi: noteToMidi, midiToName: midiToName, midiToJianpu: midiToJianpu,
-    MODES: MODES, SONGS: SONGS, findNote: findNote, keyLabel: keyLabel,
-    BLOW_KEYS: BLOW_KEYS, DRAW_KEYS: DRAW_KEYS
+    MODES: MODES, SONGS: SONGS, findNote: findNote, findNoteChromatic: findNoteChromatic,
+    keyLabel: keyLabel, BLOW_KEYS: BLOW_KEYS, DRAW_KEYS: DRAW_KEYS
   };
 }
 })();

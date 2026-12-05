@@ -48,6 +48,13 @@
   <section class="panel songs">
     <h2>📖 曲谱跟练 <span class="tiny">先点“▶ 试听”，再点“🎯 跟练”跟着按</span></h2>
     <div class="song-cards" id="songCards"><!-- JS 生成 --></div>
+    <div class="song-audio" id="songAudio" hidden>
+      <span class="song-audio-label">🎧 原曲试听（口琴版）</span>
+      <audio id="audioPlayer" controls preload="none"></audio>
+      <span class="tiny" id="audioMeta"></span>
+    </div>
+    <div class="tiny" id="audioHint"></div>
+    <div class="key-select" id="keySelect" hidden></div>
     <div class="sheet" id="sheet"><!-- JS 生成曲谱 --></div>
     <div class="practice-hud" id="practiceHud" hidden>
       <span id="progress">第 0 / 0 个音</span>
