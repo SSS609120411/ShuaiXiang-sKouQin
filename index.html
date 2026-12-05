@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>网上口琴 · 用键盘吹口琴</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <h1>🎵 网上口琴 <span class="sub">用键盘吹口琴 · 免费自学</span></h1>
+  </header>
+
+  <section class="panel modes">
+    <button class="mode-btn active" data-mode="diatonic">十孔口琴（布鲁斯）C调</button>
+    <button class="mode-btn" data-mode="chromatic">半音阶口琴 C调</button>
+    <span class="mode-hint" id="modeHint">按住 <kbd>Shift</kbd> 压音（弯音）</span>
+  </section>
+
+  <section class="panel">
+    <div class="harp" id="harp">
+      <!-- 10 个孔由 JS 生成 -->
+    </div>
+    <div class="now-playing" id="nowPlaying">按下键盘开始吹吧～</div>
+  </section>
+
+  <section class="panel controls">
+    <label class="chk"><input type="checkbox" id="tremolo"> 复音口琴音色（加颤音）</label>
+    <label class="vol">音量 <input type="range" id="volume" min="0" max="100" value="70"></label>
+    <button class="hold-btn" id="bendBtn" title="触屏用户：按住此键=压音/推键">🎤 压音/推键（按住）</button>
+  </section>
+
+  <section class="panel keys-help">
+    <h2>⌨️ 键盘布局</h2>
+    <table class="keys-table" id="keysTable">
+      <tr><th>吹气（吹）</th><td><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd><kbd>U</kbd><kbd>I</kbd><kbd>O</kbd><kbd>P</kbd><span class="tiny">（数字 1–0 也可以吹）</span></td></tr>
+      <tr><th>吸气（吸）</th><td><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd><kbd>G</kbd><kbd>H</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd></td></tr>
+    </table>
+    <p class="tips">
+      💡 十孔口琴：按住 <kbd>Shift</kbd> 的同时吹吸，可以“压音”做出蓝调弯音；
+      半音阶口琴：按住 <kbd>空格</kbd> 是“推键”，升半个音。
+      鼠标或手指直接点按琴孔也可以吹。同时按多个键还能吹和弦！
+    </p>
+  </section>
+
+  <section class="panel songs">
+    <h2>📖 曲谱跟练 <span class="tiny">先点“▶ 试听”，再点“🎯 跟练”跟着按</span></h2>
+    <div class="song-cards" id="songCards"><!-- JS 生成 --></div>
+    <div class="sheet" id="sheet"><!-- JS 生成曲谱 --></div>
+    <div class="practice-hud" id="practiceHud" hidden>
+      <span id="progress">第 0 / 0 个音</span>
+      <button id="practiceReset">🔁 重新开始</button>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>音色由浏览器 <b>Web Audio 实时合成</b>，模拟口琴音色（不需要下载任何东西，完全免费、离线可用）。</p>
+    <p>《我只在乎你》曲谱据公开简谱（1=F，邓丽君版）转写并移调为 C 调简化选段，仅供练习。</p>
+  </footer>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>

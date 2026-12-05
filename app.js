@@ -1,0 +1,801 @@
+/* =========================================================
+ * 网上口琴 app.js
+ * 功能：用键盘“吹”口琴（十孔 / 半音阶两种模式），
+ *       内置曲谱试听与跟练。
+ * 音色：Web Audio 实时合成模拟口琴音色。
+ * ========================================================= */
+(function () {
+'use strict';
+
+/* ---------- 1. 音符工具 ---------- */
+var SEMIS = { C:0, 'C#':1, Db:1, D:2, 'D#':3, Eb:3, E:4, F:5, 'F#':6, Gb:6, G:7, 'G#':8, Ab:8, A:9, 'A#':10, Bb:10, B:11 };
+var NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+function noteToMidi(n) {
+  var m = /^([A-G][#b]?)(-?\d)$/.exec(n);
+  if (!m) return null;
+  return 12 * (parseInt(m[2], 10) + 1) + SEMIS[m[1]];
+}
+function midiToName(midi) {
+  return NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+}
+/* 简谱（以 C5 为“1”） */
+var JIANPU_DEGS = [1,1,2,2,3,4,4,5,5,6,6,7]; // 半音数 -> 音级
+function midiToJianpu(midi) {
+  var rel = midi - 72;
+  var st = ((rel % 12) + 12) % 12;
+  var deg = JIANPU_DEGS[st];
+  var oct = Math.floor(rel / 12);          // 高八度 >0
+  return { deg: deg, oct: oct };
+}
+
+/* ---------- 2. 口琴布局与模式 ---------- */
+var BLOW_KEYS = 'QWERTYUIOP';
+var DRAW_KEYS = 'ASDFGHJKL;';
+
+var MODES = {
+  diatonic: {
+    name: '十孔口琴（C调）',
+    blow: ['C4','E4','G4','C5','E5','G5','C6','E6','G6','C7'],
+    draw: ['D4','G4','B4','D5','F5','A5','B5','D6','F6','A6'],
+    drawBend: [1,1,3,1,0,1,0,0,0,0],   // 各孔吸气压音最大半音数
+    blowBend: [0,0,0,0,0,0,1,1,1,2]    // 各孔吹气压音最大半音数
+  },
+  chromatic: {
+    name: '半音阶口琴（C调·10孔简版）',
+    blow: ['C4','E4','G4','C5','E5','G5','C6','E6','G6','C7'],
+    draw: ['D4','F4','A4','B4','D5','F5','A5','B5','D6','F6'],
+    slideSemis: 1                        // 推键（空格）升半音
+  }
+};
+
+function getLayout(mode) {
+  var m = MODES[mode];
+  return { blow: m.blow.map(noteToMidi), draw: m.draw.map(noteToMidi) };
+}
+/* 找某个音在琴上的位置（吹优先，取最低孔位） */
+function findNote(mode, midi) {
+  var L = getLayout(mode);
+  for (var h = 0; h < 10; h++) { if (L.blow[h] === midi) return { hole: h, dir: 'blow' }; }
+  for (var h2 = 0; h2 < 10; h2++) { if (L.draw[h2] === midi) return { hole: h2, dir: 'draw' }; }
+  return null;
+}
+function keyLabel(dir, hole) {
+  return dir === 'blow' ? BLOW_KEYS[hole] : DRAW_KEYS[hole];
+}
+
+/* ---------- 3. 音色引擎 ---------- */
+var AudioEngine = {
+  ctx: null, bus: null, master: null, noiseBuf: null,
+  tremolo: false, volume: 0.7,
+  held: new Map(),          // keyId -> voice 信息
+  demoVoices: [],           // 自动试听的声音
+  seq: 0,
+
+  ensure: function () {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
+    }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    var ctx = this.ctx = new AC();
+    this.bus = ctx.createGain();
+    var comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.knee.value = 22; comp.ratio.value = 3;
+    comp.attack.value = 0.003; comp.release.value = 0.25;
+    var reverb = ctx.createConvolver();
+    reverb.buffer = this._makeIR(1.7, 2.6);
+    var wet = ctx.createGain(); wet.gain.value = 0.26;
+    this.master = ctx.createGain();
+    this._applyVolume();
+    this.bus.connect(comp);
+    comp.connect(this.master);
+    this.bus.connect(wet);
+    wet.connect(reverb);
+    reverb.connect(this.master);
+    this.master.connect(ctx.destination);
+    // 气声噪声缓冲（吹气声）
+    var len = Math.floor(ctx.sampleRate * 0.12);
+    this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = this.noiseBuf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  },
+
+  _makeIR: function (seconds, decay) {
+    var ctx = this.ctx;
+    var len = Math.floor(ctx.sampleRate * seconds);
+    var buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    var max = 0;
+    for (var c = 0; c < 2; c++) {
+      var data = buf.getChannelData(c);
+      for (var i = 0; i < len; i++) {
+        var t = i / ctx.sampleRate;
+        var v = (Math.random() * 2 - 1) * Math.pow(1 - t / seconds, decay);
+        data[i] = v;
+        if (Math.abs(v) > max) max = Math.abs(v);
+      }
+    }
+    for (var c2 = 0; c2 < 2; c2++) {
+      var d2 = buf.getChannelData(c2);
+      for (var j = 0; j < len; j++) d2[j] = d2[j] / max * 0.8;
+    }
+    return buf;
+  },
+
+  _applyVolume: function () {
+    if (this.master) {
+      var v = Math.max(0.0001, this.volume);
+      this.master.gain.setTargetAtTime(v * v * 1.4, this.ctx.currentTime, 0.02);
+    }
+  },
+  setVolume: function (v) { this.volume = v; this._applyVolume(); },
+
+  /* 播放一个音。opts: {midi, dir, startT, dur, velocity} */
+  play: function (midi, opts) {
+    this.ensure();
+    if (!this.ctx) return null;
+    var ctx = this.ctx;
+    var dir = opts.dir || 'blow';
+    var t = (opts.startT != null) ? opts.startT : ctx.currentTime;
+    var dur = opts.dur;
+    var vel = Math.min(1, Math.max(0.15, opts.velocity || 0.85));
+    var f = 440 * Math.pow(2, (midi - 69) / 12);
+
+    var voice = { midi: midi, dir: dir, parts: [], ratio: 1, base: f, stopT: Infinity };
+    var gGain = ctx.createGain();
+
+    // 泛音列（口琴簧片的明亮音色）
+    var pGains = dir === 'draw'
+      ? [1, 0.62, 0.34, 0.22, 0.15, 0.11, 0.08, 0.06]
+      : [1, 0.50, 0.28, 0.18, 0.12, 0.09, 0.06, 0.045];
+    for (var i = 0; i < 8; i++) {
+      var osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f * (i + 1) * 0.994, t);
+      osc.frequency.linearRampToValueAtTime(f * (i + 1), t + 0.03);
+      osc.detune.value = (Math.random() * 2 - 1) * 3;
+      var pg = ctx.createGain();
+      pg.gain.value = pGains[i];
+      osc.connect(pg);
+      pg.connect(gGain);
+      osc.start(t);
+      voice.parts.push({ osc: osc, base: f * (i + 1) });
+    }
+    // 锯齿层：增加“簧片感”
+    var saw = ctx.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(f * 0.994, t);
+    saw.frequency.linearRampToValueAtTime(f, t + 0.03);
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3400;
+    var sg = ctx.createGain(); sg.gain.value = dir === 'draw' ? 0.10 : 0.06;
+    saw.connect(lp); lp.connect(sg); sg.connect(gGain);
+    saw.start(t);
+    voice.parts.push({ osc: saw, base: f });
+
+    // 起音“气声”
+    if (this.noiseBuf) {
+      var nSrc = ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuf;
+      var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3000; bp.Q.value = 0.8;
+      var ng = ctx.createGain();
+      ng.gain.setValueAtTime(dir === 'draw' ? 0.15 : 0.22, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      nSrc.connect(bp); bp.connect(ng); ng.connect(gGain);
+      nSrc.start(t);
+      voice.parts.push({ src: nSrc });
+    }
+
+    // 揉音（轻微颤音）
+    var lfo = ctx.createOscillator(); lfo.frequency.value = 5.3;
+    var lfoG = ctx.createGain();
+    lfoG.gain.setValueAtTime(0, t);
+    lfoG.gain.linearRampToValueAtTime(5, t + 0.18);
+    lfo.connect(lfoG); lfo.start(t);
+    for (var k = 0; k < voice.parts.length; k++) {
+      if (voice.parts[k].osc) lfoG.connect(voice.parts[k].osc.detune);
+    }
+
+    // 振幅包络
+    gGain.gain.setValueAtTime(0.0001, t);
+    gGain.gain.linearRampToValueAtTime(vel * 0.9, t + 0.012);
+    gGain.gain.setTargetAtTime(vel * 0.8, t + 0.02, 0.05);
+
+    // 复音口琴颤音（可选）
+    var amp = gGain;
+    if (this.tremolo) {
+      var tremG = ctx.createGain(); tremG.gain.value = 1;
+      var tremOsc = ctx.createOscillator(); tremOsc.frequency.value = 6.8 + Math.random() * 0.8;
+      var depth = ctx.createGain(); depth.gain.value = 0.16;
+      tremOsc.connect(depth); depth.connect(tremG.gain);
+      tremOsc.start(t);
+      gGain.connect(tremG); tremG.connect(this.bus);
+      amp = tremG;
+      voice.tremOsc = tremOsc;
+    } else {
+      gGain.connect(this.bus);
+    }
+    voice.gain = gGain;
+    voice.amp = amp;
+    voice.endAt = dur != null ? t + dur : Infinity;
+
+    // 预设结束时间（试听用）
+    if (dur != null) {
+      var end = t + dur;
+      gGain.gain.setValueAtTime(vel * 0.8, Math.max(t + 0.02, end - 0.08));
+      gGain.gain.setTargetAtTime(0, end, 0.045);
+      voice.stopT = end + 0.5;
+    }
+
+    var self = this;
+    voice.release = function (at) {
+      var t2 = at != null ? at : self.ctx.currentTime;
+      if (t2 >= voice.stopT) return;
+      voice.stopT = t2 + 0.05;
+      try {
+        gGain.gain.cancelScheduledValues(t2);
+        gGain.gain.setValueAtTime(Math.max(0.0001, gGain.gain.value), t2);
+        gGain.gain.setTargetAtTime(0, t2, 0.03);
+      } catch (e) {}
+      for (var i2 = 0; i2 < voice.parts.length; i2++) {
+        var p = voice.parts[i2];
+        try { (p.osc || p.src).stop(t2 + 0.4); } catch (e2) {}
+      }
+    };
+    voice.stopAll = function () {
+      for (var i3 = 0; i3 < voice.parts.length; i3++) {
+        var p2 = voice.parts[i3];
+        try { (p2.osc || p2.src).stop(); } catch (e) {}
+      }
+      try { voice.amp.disconnect(); } catch (e) {}
+      try { voice.gain.disconnect(); } catch (e) {}
+    };
+    /* 压音 / 推键：把音高滑向 ratio（1 = 原音高） */
+    voice.glideTo = function (ratio, glide) {
+      var g = glide || 0.22;
+      var now = self.ctx.currentTime;
+      for (var i4 = 0; i4 < voice.parts.length; i4++) {
+        var p3 = voice.parts[i4];
+        if (!p3.osc) continue;
+        try {
+          p3.osc.frequency.cancelScheduledValues(now);
+          p3.osc.frequency.setValueAtTime(p3.osc.frequency.value, now);
+          p3.osc.frequency.linearRampToValueAtTime(p3.base * ratio, now + g);
+        } catch (e) {}
+      }
+      voice.ratio = ratio;
+    };
+    return voice;
+  },
+
+  releaseAll: function () {
+    this.held.forEach(function (v) { v.release(); });
+    this.held.clear();
+  },
+  stopDemo: function () {
+    for (var i = 0; i < this.demoVoices.length; i++) {
+      try { this.demoVoices[i].stopAll(); } catch (e) {}
+    }
+    this.demoVoices = [];
+  }
+};
+
+/* ---------- 4. 状态 ---------- */
+var mode = 'diatonic';
+var shiftDown = false, spaceDown = false, bendBtnDown = false;
+var currentSong = null, demoTimeouts = [], practicing = false, practiceIndex = 0, practiceTotal = 0;
+
+/* ---------- 5. 曲谱数据（已移调至 C 调，C5=1，供 C 调口琴直接吹） ---------- */
+var SONGS = [
+  {
+    id: 'twinkle',
+    name: '小星星',
+    bpm: 96,
+    meta: '入门 · 童谣',
+    phrases: [
+      { lyric: '', notes: [['C5',1],['C5',1],['G5',1],['G5',1],['A5',1],['A5',1],['G5',2]] },
+      { lyric: '', notes: [['F5',1],['F5',1],['E5',1],['E5',1],['D5',1],['D5',1],['C5',2]] },
+      { lyric: '', notes: [['G5',1],['G5',1],['F5',1],['F5',1],['E5',1],['E5',1],['D5',2]] },
+      { lyric: '', notes: [['G5',1],['G5',1],['F5',1],['F5',1],['E5',1],['E5',1],['D5',2]] },
+      { lyric: '', notes: [['C5',1],['C5',1],['G5',1],['G5',1],['A5',1],['A5',1],['G5',2]] },
+      { lyric: '', notes: [['F5',1],['F5',1],['E5',1],['E5',1],['D5',1],['D5',1],['C5',3]] }
+    ]
+  },
+  {
+    id: 'ode',
+    name: '欢乐颂',
+    bpm: 112,
+    meta: '入门 · 贝多芬',
+    phrases: [
+      { lyric: '', notes: [['E5',1],['E5',1],['F5',1],['G5',1]] },
+      { lyric: '', notes: [['G5',1],['F5',1],['E5',1],['D5',1]] },
+      { lyric: '', notes: [['C5',1],['C5',1],['D5',1],['E5',1]] },
+      { lyric: '', notes: [['E5',1.5],['D5',0.5],['D5',2]] },
+      { lyric: '', notes: [['E5',1],['E5',1],['F5',1],['G5',1]] },
+      { lyric: '', notes: [['G5',1],['F5',1],['E5',1],['D5',1]] },
+      { lyric: '', notes: [['C5',1],['C5',1],['D5',1],['E5',1]] },
+      { lyric: '', notes: [['D5',1.5],['C5',0.5],['C5',3]] }
+    ]
+  },
+  {
+    id: 'wozai',
+    name: '我只在乎你（选段）',
+    bpm: 70,
+    meta: '邓丽君 · 主歌+副歌 · 简化版',
+    phrases: [
+      { lyric: '如果没有遇见你', notes: [['E5',0.5],['E5',0.5],['E5',0.5],['D5',0.5],['E5',1],['G5',0.5],['G5',0.5],['G5',2]] },
+      { lyric: '我将会是在哪里', notes: [['A5',0.5],['A5',0.5],['A5',0.5],['G5',0.5],['E5',1],['A5',0.5],['G5',0.5],['G5',2]] },
+      { lyric: '日子过得怎么样', notes: [['C5',0.5],['C5',0.5],['C5',0.5],['A5',0.5],['C5',1],['G5',1],['G5',2]] },
+      { lyric: '人生是否要珍惜', notes: [['A5',0.5],['A5',0.5],['A5',0.5],['C6',1],['C6',1],['B5',1],['A5',0.5],['G5',0.5],['A5',2]] },
+      { lyric: '任时光匆匆流去', notes: [['D5',0.5],['G5',1],['C6',1],['D5',1],['E5',1],['D5',1],['C6',0.5],['B5',0.5]] },
+      { lyric: '我只在乎你', notes: [['C6',1],['D5',1],['E5',1],['F5',1],['E5',1],['D5',2]] },
+      { lyric: '心甘情愿感染你的气息', notes: [['C6',1],['A5',0.5],['A5',0.5],['D5',1],['C6',1],['F5',1],['F5',1],['E5',1],['D5',1],['C6',1],['D5',2]] },
+      { lyric: '人生几何能够得到知己', notes: [['A5',1],['G5',1],['A5',1],['C6',1],['C6',1],['D5',1],['E5',1],['C6',0.5],['A5',1],['C6',1],['D5',3]] }
+    ]
+  }
+];
+
+/* ---------- 6. UI ---------- */
+var $ = function (id) { return document.getElementById(id); };
+var harpEl, sheetEl, cardsEl, hudEl, progressEl, nowPlayingEl;
+
+function initUI() {
+  harpEl = $('harp'); sheetEl = $('sheet'); cardsEl = $('songCards');
+  hudEl = $('practiceHud'); progressEl = $('progress'); nowPlayingEl = $('nowPlaying');
+
+  // 恢复偏好
+  try {
+    if (localStorage.getItem('hk_mode') === 'chromatic') mode = 'chromatic';
+    var v = parseFloat(localStorage.getItem('hk_vol'));
+    if (!isNaN(v)) AudioEngine.volume = Math.max(0, Math.min(1, v));
+    if (localStorage.getItem('hk_trem') === '1') AudioEngine.tremolo = true;
+  } catch (e) {}
+
+  buildHarp();
+  buildSongCards();
+  renderSheet();
+  updateModeUI();
+  updateControlsUI();
+
+  // 模式切换
+  Array.prototype.forEach.call(document.querySelectorAll('.mode-btn'), function (btn) {
+    btn.addEventListener('click', function () {
+      mode = btn.getAttribute('data-mode');
+      stopDemo();
+      releaseAllNotes();
+      buildHarp();
+      renderSheet();
+      updateModeUI();
+      try { localStorage.setItem('hk_mode', mode); } catch (e) {}
+    });
+  });
+
+  // 颤音
+  $('tremolo').addEventListener('change', function (e) {
+    AudioEngine.tremolo = e.target.checked;
+    try { localStorage.setItem('hk_trem', e.target.checked ? '1' : '0'); } catch (e2) {}
+  });
+  // 音量
+  $('volume').addEventListener('input', function (e) {
+    AudioEngine.setVolume(parseInt(e.target.value, 10) / 100);
+    try { localStorage.setItem('hk_vol', String(parseInt(e.target.value, 10) / 100)); } catch (e2) {}
+  });
+
+  // 触屏“压音/推键”按钮
+  var bendBtn = $('bendBtn');
+  function btnDown() {
+    bendBtnDown = true; bendBtn.classList.add('holding'); applyMods();
+  }
+  function btnUp() {
+    bendBtnDown = false; bendBtn.classList.remove('holding'); applyMods();
+  }
+  bendBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); btnDown(); });
+  bendBtn.addEventListener('pointerup', btnUp);
+  bendBtn.addEventListener('pointercancel', btnUp);
+  bendBtn.addEventListener('pointerleave', btnUp);
+
+  // 指针（鼠标/触屏）点孔，滑动 = 滑音
+  var harpPressed = false, lastPtrId = null;
+  harpEl.addEventListener('pointerdown', function (e) {
+    var cell = e.target.closest ? e.target.closest('.cell') : null;
+    if (!cell) return;
+    e.preventDefault();
+    harpPressed = true;
+    ensureAudio();
+    var hole = parseInt(cell.getAttribute('data-hole'), 10);
+    var dir = cell.getAttribute('data-dir');
+    lastPtrId = 'ptr:' + hole + ':' + dir;
+    startNote(hole, dir, lastPtrId);
+  });
+  harpEl.addEventListener('pointerup', function (e) {
+    var cell = e.target.closest ? e.target.closest('.cell') : null;
+    if (!cell) return;
+    var hole = parseInt(cell.getAttribute('data-hole'), 10);
+    var dir = cell.getAttribute('data-dir');
+    releaseNote('ptr:' + hole + ':' + dir);
+    lastPtrId = null;
+  });
+  harpEl.addEventListener('pointercancel', function () { releasePointerNotes(); harpPressed = false; });
+  harpEl.addEventListener('pointermove', function (e) {
+    if (!harpPressed) return;
+    var cell = e.target.closest ? e.target.closest('.cell') : null;
+    if (!cell) return;
+    var hole = parseInt(cell.getAttribute('data-hole'), 10);
+    var dir = cell.getAttribute('data-dir');
+    var id = 'ptr:' + hole + ':' + dir;
+    if (id !== lastPtrId) {
+      if (lastPtrId) releaseNote(lastPtrId);
+      lastPtrId = id;
+      startNote(hole, dir, id);
+    }
+  });
+  window.addEventListener('pointerup', function () { releasePointerNotes(); harpPressed = false; lastPtrId = null; });
+  window.addEventListener('pointercancel', function () { releasePointerNotes(); harpPressed = false; lastPtrId = null; });
+
+  // 键盘
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', function () { releaseAllNotes(); shiftDown = spaceDown = false; });
+
+  $('practiceReset').addEventListener('click', function () { startPractice(); });
+}
+
+function updateModeUI() {
+  var btns = document.querySelectorAll('.mode-btn');
+  Array.prototype.forEach.call(btns, function (b) {
+    b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+  });
+  $('modeHint').innerHTML = mode === 'diatonic'
+    ? '按住 <kbd>Shift</kbd> 压音（蓝调弯音）'
+    : '按住 <kbd>空格</kbd> 推键（升半音）';
+}
+function updateControlsUI() {
+  $('tremolo').checked = AudioEngine.tremolo;
+  $('volume').value = Math.round(AudioEngine.volume * 100);
+}
+
+/* 建口琴孔 */
+function buildHarp() {
+  var L = getLayout(mode);
+  var html = '';
+  for (var h = 0; h < 10; h++) {
+    html += '<div class="hole" id="hole' + h + '">'
+      + '<div class="cell blow" data-hole="' + h + '" data-dir="blow">'
+      + '<span class="note">' + midiToName(L.blow[h]) + '</span>'
+      + '<span class="key">' + BLOW_KEYS[h] + ' 吹</span>'
+      + '</div>'
+      + '<div class="cell draw" data-hole="' + h + '" data-dir="draw">'
+      + '<span class="note">' + midiToName(L.draw[h]) + '</span>'
+      + '<span class="key">' + DRAW_KEYS[h] + ' 吸</span>'
+      + '</div>'
+      + '</div>';
+  }
+  harpEl.innerHTML = html;
+}
+
+/* 曲谱卡片 */
+function buildSongCards() {
+  var html = '';
+  SONGS.forEach(function (s) {
+    html += '<div class="song-card" data-id="' + s.id + '">'
+      + '<div class="name">' + s.name + '</div>'
+      + '<div class="meta">' + s.meta + ' · ♩=' + s.bpm + '</div>'
+      + '<div class="btns">'
+      + '<button class="btn-demo" data-act="demo">▶ 试听</button>'
+      + '<button class="btn-practice" data-act="practice">🎯 跟练</button>'
+      + '</div></div>';
+  });
+  cardsEl.innerHTML = html;
+  cardsEl.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('button[data-act]') : null;
+    var card = e.target.closest ? e.target.closest('.song-card') : null;
+    if (!card) return;
+    var id = card.getAttribute('data-id');
+    var song = SONGS.filter(function (s) { return s.id === id; })[0];
+    if (!song) return;
+    selectCard(id);
+    if (btn) {
+      if (btn.getAttribute('data-act') === 'demo') toggleDemo(song, btn);
+      else startPractice(song);
+    } else {
+      currentSong = song;
+      renderSheet();
+    }
+  });
+}
+
+function selectCard(id) {
+  Array.prototype.forEach.call(cardsEl.querySelectorAll('.song-card'), function (c) {
+    c.classList.toggle('selected', c.getAttribute('data-id') === id);
+  });
+}
+
+/* 渲染曲谱（按当前模式给出孔位和按键） */
+function renderSheet() {
+  if (!sheetEl) return;
+  if (!currentSong) {
+    sheetEl.innerHTML = '<div class="tiny" style="align-self:center;color:var(--muted)">↑ 先选一首歌</div>';
+    return;
+  }
+  var html = '';
+  var flat = [];
+  currentSong.phrases.forEach(function (ph) {
+    html += '<div class="phrase">';
+    if (ph.lyric) html += '<div style="flex-basis:100%;font-size:13px;color:var(--muted);margin-bottom:2px">' + ph.lyric + '</div>';
+    ph.notes.forEach(function (n) {
+      var midi = noteToMidi(n[0]);
+      var jp = midiToJianpu(midi);
+      var pos = findNote(mode, midi);
+      var dot = jp.oct > 0 ? '<span class="dot">˙</span>' : (jp.oct < 0 ? '<span class="dot">.</span>' : '');
+      var info;
+      if (pos) {
+        var cls = pos.dir === 'blow' ? 'bl' : 'dr';
+        var dirTxt = pos.dir === 'blow' ? '吹' : '吸';
+        info = '<span class="' + cls + '">' + dirTxt + '·' + (pos.hole + 1) + '孔·' + keyLabel(pos.dir, pos.hole) + '</span>';
+      } else {
+        info = '<span style="color:#ff9d9d">无此音</span>';
+      }
+      html += '<div class="chip" data-midi="' + midi + '">'
+        + '<div class="jp">' + jp.deg + dot + '</div>'
+        + '<div class="info">' + midiToName(midi) + '<br>' + info + '</div>'
+        + '</div>';
+      flat.push({ midi: midi, beats: n[1] });
+    });
+    html += '</div>';
+  });
+  sheetEl.innerHTML = html;
+  sheetEl._flat = flat;
+  practiceTotal = flat.length;
+}
+
+/* 试听（自动演奏） */
+function toggleDemo(song, btn) {
+  if (btn.classList.contains('stop')) {
+    stopDemo();
+    return;
+  }
+  currentSong = song;
+  stopPractice();
+  stopDemo();
+  renderSheet();
+  AudioEngine.stopDemo();
+  demoTimeouts = [];
+  var chips = sheetEl.querySelectorAll('.chip');
+  var flat = sheetEl._flat || [];
+  var beatDur = 60 / song.bpm;
+  var t = AudioEngine.ctx ? AudioEngine.ctx.currentTime : 0;
+  var startT = t + 0.35;
+  var tCursor = 0;
+  var demoBtns = document.querySelectorAll('.btn-demo');
+  Array.prototype.forEach.call(demoBtns, function (b) { b.classList.remove('stop'); b.textContent = '▶ 试听'; });
+  btn.classList.add('stop');
+  btn.textContent = '⏹ 停止';
+  var voices = [];
+  for (var i = 0; i < flat.length; i++) {
+    (function (idx) {
+      var midi = flat[idx].midi;
+      var beats = flat[idx].beats;
+      var dur = beats * beatDur * 0.92;
+      var v = AudioEngine.play(midi, {
+        dir: findNote(mode, midi) ? findNote(mode, midi).dir : 'blow',
+        startT: startT + tCursor,
+        dur: dur,
+        velocity: 0.8
+      });
+      voices.push(v);
+      // UI 高亮
+      demoTimeouts.push(setTimeout(function () {
+        highlightChip(idx);
+      }, (tCursor + 0.35) * 1000));
+      tCursor += beats * beatDur;
+    })(i);
+  }
+  demoTimeouts.push(setTimeout(function () {
+    stopDemo();
+  }, (tCursor + 0.8) * 1000));
+  AudioEngine.demoVoices = voices;
+}
+
+function stopDemo() {
+  demoTimeouts.forEach(function (t) { clearTimeout(t); });
+  demoTimeouts = [];
+  AudioEngine.stopDemo();
+  var demoBtns = document.querySelectorAll('.btn-demo');
+  Array.prototype.forEach.call(demoBtns, function (b) { b.classList.remove('stop'); b.textContent = '▶ 试听'; });
+  clearChipCurrent();
+}
+
+function highlightChip(idx) {
+  clearChipCurrent();
+  var chips = sheetEl.querySelectorAll('.chip');
+  if (chips[idx]) {
+    chips[idx].classList.add('current');
+    chips[idx].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+function clearChipCurrent() {
+  var cur = sheetEl.querySelector('.chip.current');
+  if (cur) cur.classList.remove('current');
+}
+
+/* 跟练 */
+function startPractice(song) {
+  if (song) currentSong = song;
+  stopDemo();
+  renderSheet();
+  practicing = true;
+  practiceIndex = 0;
+  hudEl.hidden = false;
+  updateProgress();
+  highlightChip(0);
+}
+function stopPractice() {
+  practicing = false;
+  hudEl.hidden = true;
+  clearChipCurrent();
+}
+function updateProgress() {
+  progressEl.textContent = '第 ' + Math.min(practiceIndex + 1, practiceTotal) + ' / ' + practiceTotal + ' 个音'
+    + (practiceIndex >= practiceTotal ? ' · 🎉 完成啦！' : '');
+}
+
+function onPracticeNote(midi) {
+  if (!practicing || !sheetEl._flat) return;
+  var expected = sheetEl._flat[practiceIndex];
+  if (!expected) return;
+  if (midi === expected.midi) {
+    practiceIndex++;
+    updateProgress();
+    if (practiceIndex < practiceTotal) {
+      highlightChip(practiceIndex);
+    } else {
+      clearChipCurrent();
+    }
+  } else {
+    var chips = sheetEl.querySelectorAll('.chip');
+    if (chips[practiceIndex]) {
+      chips[practiceIndex].classList.add('miss');
+      setTimeout(function () {
+        var c2 = sheetEl.querySelectorAll('.chip')[practiceIndex];
+        if (c2) c2.classList.remove('miss');
+      }, 320);
+    }
+  }
+}
+
+/* ---------- 7. 演奏交互 ---------- */
+function ensureAudio() {
+  AudioEngine.ensure();
+  if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') AudioEngine.ctx.resume();
+}
+
+function startNote(hole, dir, id) {
+  ensureAudio();
+  var L = getLayout(mode);
+  var midi = dir === 'blow' ? L.blow[hole] : L.draw[hole];
+  if (AudioEngine.held.size >= 10) {
+    var firstKey = AudioEngine.held.keys().next().value;
+    var old = AudioEngine.held.get(firstKey);
+    if (old) old.release();
+    AudioEngine.held.delete(firstKey);
+  }
+  var voice = AudioEngine.play(midi, { dir: dir, velocity: 0.85 });
+  if (!voice) return;
+  AudioEngine.held.set(id, { voice: voice, hole: hole, dir: dir, midi: midi });
+  applyMods();
+  updateHoleUI();
+  updateNowPlaying();
+  onPracticeNote(midi);
+}
+
+function releaseNote(id) {
+  var info = AudioEngine.held.get(id);
+  if (!info) return;
+  info.voice.release();
+  AudioEngine.held.delete(id);
+  updateHoleUI();
+  updateNowPlaying();
+}
+function releasePointerNotes() {
+  var ids = [];
+  AudioEngine.held.forEach(function (v, id) { if (id.indexOf('ptr:') === 0) ids.push(id); });
+  ids.forEach(releaseNote);
+}
+function releaseAllNotes() {
+  AudioEngine.releaseAll();
+  updateHoleUI();
+  updateNowPlaying();
+}
+
+/* Shift=压音 / 空格=推键 */
+function applyMods() {
+  var modOn = mode === 'diatonic' ? (shiftDown || bendBtnDown) : (spaceDown || bendBtnDown);
+  AudioEngine.held.forEach(function (info) {
+    var ratio = 1;
+    if (modOn) {
+      if (mode === 'diatonic') {
+        var bend = info.dir === 'draw' ? MODES.diatonic.drawBend[info.hole] : MODES.diatonic.blowBend[info.hole];
+        ratio = Math.pow(2, -bend / 12);
+      } else {
+        ratio = Math.pow(2, MODES.chromatic.slideSemis / 12);
+      }
+    }
+    info.voice.glideTo(ratio);
+  });
+  updateHoleUI();
+}
+
+function updateHoleUI() {
+  for (var h = 0; h < 10; h++) {
+    var el = document.getElementById('hole' + h);
+    if (!el) continue;
+    var blowOn = false, drawOn = false;
+    AudioEngine.held.forEach(function (info) {
+      if (info.hole === h) {
+        if (info.dir === 'blow') blowOn = true; else drawOn = true;
+      }
+    });
+    el.classList.toggle('active-blow', blowOn);
+    el.classList.toggle('active-draw', drawOn);
+  }
+}
+function updateNowPlaying() {
+  var parts = [];
+  AudioEngine.held.forEach(function (info) {
+    var dirTxt = info.dir === 'blow' ? '吹' : '吸';
+    parts.push('<b>' + midiToName(info.midi) + '</b>' + dirTxt + '·' + (info.hole + 1) + '孔');
+  });
+  nowPlayingEl.innerHTML = parts.length
+    ? '正在发声：' + parts.join('，')
+    : '按下键盘开始吹吧～';
+}
+
+/* ---------- 8. 键盘事件 ---------- */
+var KEYMAP = {};
+for (var i = 0; i < 10; i++) {
+  KEYMAP['Key' + BLOW_KEYS[i]] = { hole: i, dir: 'blow' };
+  KEYMAP['Key' + DRAW_KEYS[i]] = { hole: i, dir: 'draw' };
+  KEYMAP['Digit' + ((i + 1) % 10)] = { hole: i, dir: 'blow' };
+}
+KEYMAP['Semicolon'] = { hole: 9, dir: 'draw' };
+
+function onKeyDown(e) {
+  if (e.code === 'Space') { e.preventDefault(); }
+  if (e.repeat) {
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { shiftDown = true; applyMods(); }
+    if (e.code === 'Space') { spaceDown = true; applyMods(); }
+    return;
+  }
+  var k = KEYMAP[e.code];
+  if (k) {
+    ensureAudio();
+    e.preventDefault();
+    startNote(k.hole, k.dir, 'key:' + e.code);
+    return;
+  }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { shiftDown = true; applyMods(); }
+  else if (e.code === 'Space') { spaceDown = true; applyMods(); }
+}
+function onKeyUp(e) {
+  var k = KEYMAP[e.code];
+  if (k) {
+    releaseNote('key:' + e.code);
+    return;
+  }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { shiftDown = false; applyMods(); }
+  else if (e.code === 'Space') { spaceDown = false; applyMods(); }
+}
+
+/* ---------- 9. 启动 / 导出 ---------- */
+if (typeof document !== 'undefined') {
+  initUI();
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    noteToMidi: noteToMidi, midiToName: midiToName, midiToJianpu: midiToJianpu,
+    MODES: MODES, SONGS: SONGS, findNote: findNote, keyLabel: keyLabel,
+    BLOW_KEYS: BLOW_KEYS, DRAW_KEYS: DRAW_KEYS
+  };
+}
+})();
