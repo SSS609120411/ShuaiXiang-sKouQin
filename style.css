@@ -164,16 +164,19 @@ kbd.gap { margin-right: 18px; }
 
 /* ---- 钢琴 ---- */
 .piano {
-  position: relative;
   background: linear-gradient(180deg, #241d38, #171226);
   border: 3px solid #0c0a14;
   border-radius: 14px;
   padding: 14px 12px 10px;
+  box-shadow: inset 0 2px 10px rgba(0,0,0,.6), 0 12px 30px rgba(0,0,0,.5);
+}
+.piano-keys {
+  position: relative;
   display: flex;
+  width: 100%;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
-  box-shadow: inset 0 2px 10px rgba(0,0,0,.6), 0 12px 30px rgba(0,0,0,.5);
 }
 .pkey {
   cursor: pointer;
@@ -187,7 +190,6 @@ kbd.gap { margin-right: 18px; }
   flex: 1; height: 200px;
   background: linear-gradient(180deg, #fbf8f2, #e8e2d6 82%, #d8d0c0);
   border: 1px solid #b8ae9c;
-  margin: 0 2px;
   box-shadow: 0 5px 10px rgba(0,0,0,.45);
   color: #4a4238;
 }
@@ -198,8 +200,9 @@ kbd.gap { margin-right: 18px; }
   transform: translateY(2px);
 }
 .pkey.black {
-  position: absolute; top: 14px;
-  width: 7.2%; height: 118px;
+  position: absolute; top: 0;
+  width: 4.6%; height: 118px;
+  transform: translateX(-50%);
   background: linear-gradient(180deg, #3a3448, #120f1c 85%);
   border: 1px solid #000;
   border-radius: 0 0 5px 5px;
@@ -211,7 +214,7 @@ kbd.gap { margin-right: 18px; }
 .pkey.black:active, .pkey.black.active {
   background: linear-gradient(180deg, #7aa2ff, #33518f);
   box-shadow: 0 2px 4px rgba(0,0,0,.6), 0 0 12px rgba(122,162,255,.9);
-  transform: translateY(2px);
+  transform: translateX(-50%) translateY(2px);
 }
 
 .now-playing {
@@ -354,6 +357,6 @@ kbd.gap { margin-right: 18px; }
   .chip { width: 50px; }
   .keys-table th { width: 90px; }
   .pkey.white { height: 150px; }
-  .pkey.black { height: 92px; top: 12px; }
+  .pkey.black { height: 92px; }
   .inst-btn { padding: 9px 12px; font-size: 15px; }
 }

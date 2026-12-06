@@ -677,30 +677,23 @@ function buildHarp() {
   harpEl.innerHTML = html;
 }
 
-/* 建钢琴（C4–C6 两个八度） */
+/* 建钢琴（C4–C6 两个八度）。黑键位置用纯比例计算，不依赖测量，
+   这样即使面板初始隐藏，10 个黑键也能正确铺开 */
 function buildPiano() {
-  var whites = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84];
+  var whites = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84];       // 15 个白键
+  var blackAfter = { 61:1, 63:2, 66:4, 68:5, 70:6, 73:8, 75:9, 78:11, 80:12, 82:13 }; // 黑键位于第 N 个白键的右边界
   var html = '';
   whites.forEach(function (m) {
     html += '<div class="pkey white" data-midi="' + m + '"><span class="lbl">' + midiToName(m) + ' · ' + pianoKeyFor(m) + '</span></div>';
   });
   pianoEl.innerHTML = html;
-  // 黑键：绝对定位在两个白键之间（按实际布局计算）
-  var blackPairs = { 61:[0,1], 63:[1,2], 66:[3,4], 68:[4,5], 70:[5,6], 73:[7,8], 75:[8,9], 78:[10,11], 80:[11,12], 82:[12,13] };
-  var whiteEls = pianoEl.querySelectorAll('.pkey.white');
-  var first = whiteEls[0], last = whiteEls[whiteEls.length - 1];
-  var totalLeft = first.offsetLeft;
-  var totalWidth = last.offsetLeft + last.offsetWidth - first.offsetLeft;
-  Object.keys(blackPairs).forEach(function (m) {
-    var pair = blackPairs[m];
-    var w1 = whiteEls[pair[0]], w2 = whiteEls[pair[1]];
-    var midX = (w1.offsetLeft + w1.offsetWidth + w2.offsetLeft) / 2;
-    var leftPct = ((midX - totalLeft) / totalWidth) * 100;
+  Object.keys(blackAfter).forEach(function (m) {
+    var leftPct = (blackAfter[m] / whites.length) * 100;
     var el = document.createElement('div');
     el.className = 'pkey black';
     el.setAttribute('data-midi', m);
     el.style.left = leftPct + '%';
-    el.innerHTML = '<span class="lbl">' + midiToName(parseInt(m, 10)) + ' · ' + pianoKeyFor(parseInt(m, 10)) + '</span>';
+    el.innerHTML = '<span class="lbl">' + pianoKeyFor(parseInt(m, 10)) + '</span>';
     pianoEl.appendChild(el);
   });
 }
