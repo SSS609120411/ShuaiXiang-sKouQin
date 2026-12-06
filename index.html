@@ -3,38 +3,52 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>网上口琴 · 用键盘吹口琴</title>
+<title>网上口琴 · 口琴 & 钢琴免费自学</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="bg-blob b1"></div>
+<div class="bg-blob b2"></div>
 <div class="wrap">
 
   <header class="top">
-    <h1>🎵 网上口琴 <span class="sub">用键盘吹口琴 · 免费自学</span></h1>
+    <h1><span class="grad">🎵 网上乐器</span></h1>
+    <p class="subtitle">键盘吹口琴 · 键盘弹钢琴 · 免费自学 · 无需安装</p>
   </header>
 
-  <section class="panel modes">
-    <button class="mode-btn active" data-mode="diatonic">十孔口琴（布鲁斯）C调</button>
-    <button class="mode-btn" data-mode="chromatic">半音阶口琴 C调</button>
-    <span class="mode-hint" id="modeHint">按住 <kbd>Shift</kbd> 压音（弯音）</span>
+  <section class="panel inst-panel">
+    <div class="inst-tabs">
+      <button class="inst-btn active" data-inst="harp"><span class="ic">🎵</span>口琴</button>
+      <button class="inst-btn" data-inst="piano"><span class="ic">🎹</span>钢琴</button>
+    </div>
+    <div class="sub-modes" id="harpSubModes">
+      <button class="mode-btn active" data-mode="diatonic">十孔口琴</button>
+      <button class="mode-btn" data-mode="chromatic">半音阶口琴</button>
+      <span class="mode-hint" id="modeHint">按住 <kbd>Shift</kbd> 压音（弯音）</span>
+    </div>
   </section>
 
-  <section class="panel">
-    <div class="harp" id="harp">
-      <!-- 10 个孔由 JS 生成 -->
-    </div>
+  <section class="panel" id="harpPanel">
+    <div class="panel-title">🪗 口琴 <span class="tiny">点琴孔或用键盘吹</span></div>
+    <div class="harp" id="harp"><!-- JS 生成 --></div>
     <div class="now-playing" id="nowPlaying">按下键盘开始吹吧～</div>
   </section>
 
+  <section class="panel" id="pianoPanel" hidden>
+    <div class="panel-title">🎹 钢琴 <span class="tiny">点琴键或用键盘弹（C4–C6 两个八度）</span></div>
+    <div class="piano" id="piano"><!-- JS 生成 --></div>
+    <div class="now-playing" id="pianoNowPlaying">按下键盘开始弹吧～</div>
+  </section>
+
   <section class="panel controls">
-    <label class="chk"><input type="checkbox" id="tremolo"> 复音口琴音色（加颤音）</label>
-    <label class="vol">音量 <input type="range" id="volume" min="0" max="100" value="70"></label>
+    <label class="chk" id="tremoloWrap"><input type="checkbox" id="tremolo"> 复音口琴音色（加颤音）</label>
+    <label class="vol">🔊 音量 <input type="range" id="volume" min="0" max="100" value="70"></label>
     <button class="hold-btn" id="bendBtn" title="触屏用户：按住此键=压音/推键">🎤 压音/推键（按住）</button>
   </section>
 
-  <section class="panel keys-help">
-    <h2>⌨️ 键盘布局</h2>
-    <table class="keys-table" id="keysTable">
+  <section class="panel keys-help" id="harpKeysHelp">
+    <h2>⌨️ 口琴键盘布局</h2>
+    <table class="keys-table">
       <tr><th>吹气（吹）</th><td><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd><kbd>U</kbd><kbd>I</kbd><kbd>O</kbd><kbd>P</kbd><span class="tiny">（数字 1–0 也可以吹）</span></td></tr>
       <tr><th>吸气（吸）</th><td><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd><kbd>G</kbd><kbd>H</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd></td></tr>
     </table>
@@ -42,6 +56,18 @@
       💡 十孔口琴：按住 <kbd>Shift</kbd> 的同时吹吸，可以“压音”做出蓝调弯音；
       半音阶口琴：按住 <kbd>空格</kbd> 是“推键”，升半个音。
       鼠标或手指直接点按琴孔也可以吹。同时按多个键还能吹和弦！
+    </p>
+  </section>
+
+  <section class="panel keys-help" id="pianoKeysHelp" hidden>
+    <h2>⌨️ 钢琴键盘布局 <span class="tiny">（白键在下排，黑键在上排）</span></h2>
+    <table class="keys-table">
+      <tr><th>黑键</th><td><kbd>S</kbd><kbd>D</kbd><kbd class="gap">G</kbd><kbd>H</kbd><kbd>J</kbd><span class="tiny">+</span><kbd>2</kbd><kbd>3</kbd><kbd class="gap">5</kbd><kbd>6</kbd><kbd>7</kbd></td></tr>
+      <tr><th>白键</th><td><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd><kbd>B</kbd><kbd>N</kbd><kbd>M</kbd><span class="tiny">+</span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd><kbd>U</kbd><kbd>I</kbd></td></tr>
+    </table>
+    <p class="tips">
+      💡 键盘对应琴键上的标签：<kbd>Z</kbd> 到 <kbd>M</kbd> 是低八度（C4–B4），<kbd>Q</kbd> 到 <kbd>I</kbd> 是高八度（C5–C6）；
+      黑键用 <kbd>S D G H J</kbd> 和数字 <kbd>2 3 5 6 7</kbd>。曲谱上每个音都标了对应按键。
     </p>
   </section>
 
@@ -63,8 +89,8 @@
   </section>
 
   <footer class="foot">
-    <p>音色由浏览器 <b>Web Audio 实时合成</b>，模拟口琴音色（不需要下载任何东西，完全免费、离线可用）。</p>
-    <p>《我只在乎你》曲谱据公开简谱（1=F，邓丽君版）转写并移调为 C 调简化选段，仅供练习。</p>
+    <p>音色由浏览器 <b>Web Audio 实时合成</b>（口琴：泛音+气声+压音+混响；钢琴：衰减泛音+混响），免费、离线可用。</p>
+    <p>《我只在乎你》曲谱据公开简谱（1=F，邓丽君版）转写并支持 C/F 调切换，仅供练习。</p>
   </footer>
 
 </div>

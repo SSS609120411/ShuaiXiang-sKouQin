@@ -74,6 +74,24 @@ function findNoteChromatic(midi) {
   return null;
 }
 
+/* ---------- 钢琴（C4–C6 两个八度，25 键）键盘映射 ---------- */
+var PIANO_KEYS = {};    // midi -> 按键字母
+var PIANO_BY_CODE = {}; // e.code -> midi
+(function () {
+  var defs = [
+    ['Z', 60], ['S', 61], ['X', 62], ['D', 63], ['C', 64], ['V', 65],
+    ['G', 66], ['B', 67], ['H', 68], ['N', 69], ['J', 70], ['M', 71],
+    ['Q', 72], ['2', 73], ['W', 74], ['3', 75], ['E', 76], ['R', 77],
+    ['5', 78], ['T', 79], ['6', 80], ['Y', 81], ['7', 82], ['U', 83], ['I', 84]
+  ];
+  defs.forEach(function (d) {
+    PIANO_KEYS[d[1]] = d[0];
+    var code = (d[0] >= '0' && d[0] <= '9') ? 'Digit' + d[0] : 'Key' + d[0];
+    PIANO_BY_CODE[code] = d[1];
+  });
+})();
+function pianoKeyFor(midi) { return PIANO_KEYS[midi] || null; }
+
 /* ---------- 3. 音色引擎 ---------- */
 var AudioEngine = {
   ctx: null, bus: null, master: null, noiseBuf: null,
@@ -141,8 +159,9 @@ var AudioEngine = {
   },
   setVolume: function (v) { this.volume = v; this._applyVolume(); },
 
-  /* 播放一个音。opts: {midi, dir, startT, dur, velocity} */
+  /* 播放一个音。opts: {midi, dir, instrument, startT, dur, velocity} */
   play: function (midi, opts) {
+    if (opts && opts.instrument === 'piano') return this.playPiano(midi, opts);
     this.ensure();
     if (!this.ctx) return null;
     var ctx = this.ctx;
@@ -278,6 +297,87 @@ var AudioEngine = {
     return voice;
   },
 
+  /* 钢琴音色：非谐泛音 + 快起音 + 自然衰减 */
+  playPiano: function (midi, opts) {
+    this.ensure();
+    if (!this.ctx) return null;
+    var ctx = this.ctx;
+    var t = (opts.startT != null) ? opts.startT : ctx.currentTime;
+    var dur = opts.dur;
+    var vel = Math.min(1, Math.max(0.15, opts.velocity || 0.85));
+    var f = 440 * Math.pow(2, (midi - 69) / 12);
+
+    var voice = { midi: midi, dir: 'blow', instrument: 'piano', parts: [], stopT: Infinity };
+    var gGain = ctx.createGain();
+    var pGains = [1, 0.55, 0.30, 0.17, 0.10, 0.06, 0.035, 0.02];
+    for (var i = 0; i < 8; i++) {
+      var n = i + 1;
+      var fn = f * n * (1 + 0.0004 * n * n);   // 轻微非谐性，更像钢弦
+      var osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = fn;
+      var pg = ctx.createGain();
+      pg.gain.value = pGains[i];
+      osc.connect(pg);
+      pg.connect(gGain);
+      osc.start(t);
+      voice.parts.push({ osc: osc, base: fn });
+    }
+    // 击键噪声（很轻）
+    if (this.noiseBuf) {
+      var nSrc = ctx.createBufferSource();
+      nSrc.buffer = this.noiseBuf;
+      var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+      var ng = ctx.createGain();
+      ng.gain.setValueAtTime(vel * 0.05, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+      nSrc.connect(hp); hp.connect(ng); ng.connect(gGain);
+      nSrc.start(t);
+      voice.parts.push({ src: nSrc });
+    }
+
+    // 包络：快起音 + 指数自然衰减
+    gGain.gain.setValueAtTime(0.0001, t);
+    gGain.gain.linearRampToValueAtTime(vel * 0.95, t + 0.006);
+    gGain.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
+    if (dur != null) {
+      var end = t + dur;
+      gGain.gain.setTargetAtTime(0, end, 0.05);
+      voice.stopT = end + 0.5;
+    } else {
+      voice.stopT = Infinity;   // 按住时自然衰减，松键才停
+    }
+    gGain.connect(this.bus);
+    voice.gain = gGain;
+    voice.amp = gGain;
+
+    var self = this;
+    voice.release = function (at) {
+      var t2 = at != null ? at : self.ctx.currentTime;
+      if (t2 >= voice.stopT) return;
+      voice.stopT = t2 + 0.05;
+      try {
+        gGain.gain.cancelScheduledValues(t2);
+        gGain.gain.setValueAtTime(Math.max(0.0001, gGain.gain.value), t2);
+        gGain.gain.setTargetAtTime(0, t2, 0.04);
+      } catch (e) {}
+      for (var i2 = 0; i2 < voice.parts.length; i2++) {
+        var p = voice.parts[i2];
+        try { (p.osc || p.src).stop(t2 + 0.3); } catch (e2) {}
+      }
+    };
+    voice.stopAll = function () {
+      for (var i3 = 0; i3 < voice.parts.length; i3++) {
+        var p2 = voice.parts[i3];
+        try { (p2.osc || p2.src).stop(); } catch (e) {}
+      }
+      try { voice.amp.disconnect(); } catch (e) {}
+      try { voice.gain.disconnect(); } catch (e) {}
+    };
+    voice.glideTo = function () {};
+    return voice;
+  },
+
   releaseAll: function () {
     this.held.forEach(function (v) { v.release(); });
     this.held.clear();
@@ -292,6 +392,7 @@ var AudioEngine = {
 
 /* ---------- 4. 状态 ---------- */
 var mode = 'diatonic';
+var instrument = 'harp';   // 'harp' 口琴 | 'piano' 钢琴
 var shiftDown = false, spaceDown = false, bendBtnDown = false;
 var currentSong = null, demoTimeouts = [], practicing = false, practiceIndex = 0, practiceTotal = 0;
 var songKeySemis = 0;   // 曲谱移调（0=C调；-7=F调跟原曲）
@@ -353,25 +454,29 @@ var SONGS = [
 
 /* ---------- 6. UI ---------- */
 var $ = function (id) { return document.getElementById(id); };
-var harpEl, sheetEl, cardsEl, hudEl, progressEl, nowPlayingEl;
+var harpEl, pianoEl, sheetEl, cardsEl, hudEl, progressEl, nowPlayingEl, pianoNowPlayingEl;
 
 function initUI() {
-  harpEl = $('harp'); sheetEl = $('sheet'); cardsEl = $('songCards');
-  hudEl = $('practiceHud'); progressEl = $('progress'); nowPlayingEl = $('nowPlaying');
+  harpEl = $('harp'); pianoEl = $('piano'); sheetEl = $('sheet'); cardsEl = $('songCards');
+  hudEl = $('practiceHud'); progressEl = $('progress');
+  nowPlayingEl = $('nowPlaying'); pianoNowPlayingEl = $('pianoNowPlaying');
 
   // 恢复偏好
   try {
     if (localStorage.getItem('hk_mode') === 'chromatic') mode = 'chromatic';
+    if (localStorage.getItem('hk_inst') === 'piano') instrument = 'piano';
     var v = parseFloat(localStorage.getItem('hk_vol'));
     if (!isNaN(v)) AudioEngine.volume = Math.max(0, Math.min(1, v));
     if (localStorage.getItem('hk_trem') === '1') AudioEngine.tremolo = true;
   } catch (e) {}
 
   buildHarp();
+  buildPiano();
   buildSongCards();
   renderSheet();
   updateModeUI();
   updateControlsUI();
+  updateInstrumentUI();
 
   // 模式切换
   Array.prototype.forEach.call(document.querySelectorAll('.mode-btn'), function (btn) {
@@ -383,6 +488,20 @@ function initUI() {
       renderSheet();
       updateModeUI();
       try { localStorage.setItem('hk_mode', mode); } catch (e) {}
+    });
+  });
+
+  // 乐器切换（口琴 / 钢琴）
+  Array.prototype.forEach.call(document.querySelectorAll('.inst-btn'), function (btn) {
+    btn.addEventListener('click', function () {
+      instrument = btn.getAttribute('data-inst');
+      stopDemo();
+      stopPractice();
+      releaseAllNotes();
+      bendBtnDown = false;
+      updateInstrumentUI();
+      renderSheet();
+      try { localStorage.setItem('hk_inst', instrument); } catch (e) {}
     });
   });
 
@@ -448,6 +567,38 @@ function initUI() {
   window.addEventListener('pointerup', function () { releasePointerNotes(); harpPressed = false; lastPtrId = null; });
   window.addEventListener('pointercancel', function () { releasePointerNotes(); harpPressed = false; lastPtrId = null; });
 
+  // 钢琴：点键 / 滑键
+  var pianoPressed = false, lastPianoId = null;
+  pianoEl.addEventListener('pointerdown', function (e) {
+    var k = e.target.closest ? e.target.closest('.pkey') : null;
+    if (!k) return;
+    e.preventDefault();
+    pianoPressed = true;
+    ensureAudio();
+    var midi = parseInt(k.getAttribute('data-midi'), 10);
+    lastPianoId = 'ptr:' + midi;
+    startNotePiano(midi, lastPianoId);
+  });
+  pianoEl.addEventListener('pointerup', function (e) {
+    var k = e.target.closest ? e.target.closest('.pkey') : null;
+    if (!k) return;
+    releaseNote('ptr:' + parseInt(k.getAttribute('data-midi'), 10));
+    lastPianoId = null;
+  });
+  pianoEl.addEventListener('pointercancel', function () { releasePointerNotes(); pianoPressed = false; lastPianoId = null; });
+  pianoEl.addEventListener('pointermove', function (e) {
+    if (!pianoPressed) return;
+    var k = e.target.closest ? e.target.closest('.pkey') : null;
+    if (!k) return;
+    var midi = parseInt(k.getAttribute('data-midi'), 10);
+    var id = 'ptr:' + midi;
+    if (id !== lastPianoId) {
+      if (lastPianoId) releaseNote(lastPianoId);
+      lastPianoId = id;
+      startNotePiano(midi, id);
+    }
+  });
+
   // 键盘
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -491,6 +642,21 @@ function updateControlsUI() {
   $('tremolo').checked = AudioEngine.tremolo;
   $('volume').value = Math.round(AudioEngine.volume * 100);
 }
+function updateInstrumentUI() {
+  var isPiano = instrument === 'piano';
+  Array.prototype.forEach.call(document.querySelectorAll('.inst-btn'), function (b) {
+    b.classList.toggle('active', b.getAttribute('data-inst') === instrument);
+    b.classList.toggle('piano', b.getAttribute('data-inst') === 'piano');
+  });
+  $('harpSubModes').hidden = isPiano;
+  $('harpPanel').hidden = isPiano;
+  $('pianoPanel').hidden = !isPiano;
+  $('harpKeysHelp').hidden = isPiano;
+  $('pianoKeysHelp').hidden = !isPiano;
+  $('tremoloWrap').hidden = isPiano;
+  $('bendBtn').hidden = isPiano;
+  if (isPiano) $('bendBtn').classList.remove('holding');
+}
 
 /* 建口琴孔 */
 function buildHarp() {
@@ -509,6 +675,34 @@ function buildHarp() {
       + '</div>';
   }
   harpEl.innerHTML = html;
+}
+
+/* 建钢琴（C4–C6 两个八度） */
+function buildPiano() {
+  var whites = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84];
+  var html = '';
+  whites.forEach(function (m) {
+    html += '<div class="pkey white" data-midi="' + m + '"><span class="lbl">' + midiToName(m) + ' · ' + pianoKeyFor(m) + '</span></div>';
+  });
+  pianoEl.innerHTML = html;
+  // 黑键：绝对定位在两个白键之间（按实际布局计算）
+  var blackPairs = { 61:[0,1], 63:[1,2], 66:[3,4], 68:[4,5], 70:[5,6], 73:[7,8], 75:[8,9], 78:[10,11], 80:[11,12], 82:[12,13] };
+  var whiteEls = pianoEl.querySelectorAll('.pkey.white');
+  var first = whiteEls[0], last = whiteEls[whiteEls.length - 1];
+  var totalLeft = first.offsetLeft;
+  var totalWidth = last.offsetLeft + last.offsetWidth - first.offsetLeft;
+  Object.keys(blackPairs).forEach(function (m) {
+    var pair = blackPairs[m];
+    var w1 = whiteEls[pair[0]], w2 = whiteEls[pair[1]];
+    var midX = (w1.offsetLeft + w1.offsetWidth + w2.offsetLeft) / 2;
+    var leftPct = ((midX - totalLeft) / totalWidth) * 100;
+    var el = document.createElement('div');
+    el.className = 'pkey black';
+    el.setAttribute('data-midi', m);
+    el.style.left = leftPct + '%';
+    el.innerHTML = '<span class="lbl">' + midiToName(parseInt(m, 10)) + ' · ' + pianoKeyFor(parseInt(m, 10)) + '</span>';
+    pianoEl.appendChild(el);
+  });
 }
 
 /* 曲谱卡片 */
@@ -568,17 +762,24 @@ function renderSheet() {
     ph.notes.forEach(function (n) {
       var midi = noteToMidi(n[0]) + songKeySemis;
       var jp = midiToJianpu(midi, tonic);
-      var pos = (mode === 'chromatic') ? findNoteChromatic(midi) : findNote(mode, midi);
       var dot = jp.oct > 0 ? '<span class="dot">˙</span>' : (jp.oct < 0 ? '<span class="dot">.</span>' : '');
       var info;
-      if (pos) {
-        var cls = pos.dir === 'blow' ? 'bl' : 'dr';
-        var dirTxt = pos.dir === 'blow' ? '吹' : '吸';
-        info = '<span class="' + cls + '">' + dirTxt + '·' + (pos.hole + 1) + '孔·' + keyLabel(pos.dir, pos.hole) + '</span>'
-          + (pos.slide ? '<br><span style="color:#ffd166">＋推键</span>' : '');
+      if (instrument === 'piano') {
+        var pk = pianoKeyFor(midi);
+        info = pk
+          ? '<span class="pn">按 ' + pk + '</span>'
+          : '<span style="color:#ff9d9d">超范围</span>';
       } else {
-        gapCount++;
-        info = '<span style="color:#ff9d9d">无此音</span>';
+        var pos = (mode === 'chromatic') ? findNoteChromatic(midi) : findNote(mode, midi);
+        if (pos) {
+          var cls = pos.dir === 'blow' ? 'bl' : 'dr';
+          var dirTxt = pos.dir === 'blow' ? '吹' : '吸';
+          info = '<span class="' + cls + '">' + dirTxt + '·' + (pos.hole + 1) + '孔·' + keyLabel(pos.dir, pos.hole) + '</span>'
+            + (pos.slide ? '<br><span style="color:#ffd166">＋推键</span>' : '');
+        } else {
+          gapCount++;
+          info = '<span style="color:#ff9d9d">无此音</span>';
+        }
       }
       html += '<div class="chip" data-midi="' + midi + '">'
         + '<div class="jp">' + jp.deg + dot + '</div>'
@@ -662,7 +863,8 @@ function toggleDemo(song, btn) {
       var beats = flat[idx].beats;
       var dur = beats * beatDur * 0.92;
       var v = AudioEngine.play(midi, {
-        dir: findNote(mode, midi) ? findNote(mode, midi).dir : 'blow',
+        dir: (instrument === 'piano' || !findNote(mode, midi)) ? 'blow' : findNote(mode, midi).dir,
+        instrument: instrument,
         startT: startT + tCursor,
         dur: dur,
         velocity: 0.8
@@ -777,12 +979,29 @@ function startNote(hole, dir, id) {
   onPracticeNote(eff);
 }
 
+function startNotePiano(midi, id) {
+  ensureAudio();
+  if (AudioEngine.held.size >= 10) {
+    var firstKey = AudioEngine.held.keys().next().value;
+    var old = AudioEngine.held.get(firstKey);
+    if (old) old.release();
+    AudioEngine.held.delete(firstKey);
+  }
+  var voice = AudioEngine.play(midi, { dir: 'blow', instrument: 'piano', velocity: 0.9 });
+  if (!voice) return;
+  AudioEngine.held.set(id, { voice: voice, hole: null, dir: null, midi: midi, instrument: 'piano' });
+  updatePianoUI();
+  updateNowPlaying();
+  onPracticeNote(midi);
+}
+
 function releaseNote(id) {
   var info = AudioEngine.held.get(id);
   if (!info) return;
   info.voice.release();
   AudioEngine.held.delete(id);
   updateHoleUI();
+  updatePianoUI();
   updateNowPlaying();
 }
 function releasePointerNotes() {
@@ -793,13 +1012,15 @@ function releasePointerNotes() {
 function releaseAllNotes() {
   AudioEngine.releaseAll();
   updateHoleUI();
+  updatePianoUI();
   updateNowPlaying();
 }
 
-/* Shift=压音 / 空格=推键 */
+/* Shift=压音 / 空格=推键（只作用于口琴） */
 function applyMods() {
   var modOn = mode === 'diatonic' ? (shiftDown || bendBtnDown) : (spaceDown || bendBtnDown);
   AudioEngine.held.forEach(function (info) {
+    if (info.instrument === 'piano') return;
     var ratio = 1;
     if (modOn) {
       if (mode === 'diatonic') {
@@ -828,15 +1049,30 @@ function updateHoleUI() {
     el.classList.toggle('active-draw', drawOn);
   }
 }
+function updatePianoUI() {
+  var els = pianoEl ? pianoEl.querySelectorAll('.pkey') : [];
+  Array.prototype.forEach.call(els, function (el) {
+    var m = parseInt(el.getAttribute('data-midi'), 10);
+    var on = false;
+    AudioEngine.held.forEach(function (info) { if (info.midi === m) on = true; });
+    el.classList.toggle('active', on);
+  });
+}
 function updateNowPlaying() {
   var parts = [];
   AudioEngine.held.forEach(function (info) {
-    var dirTxt = info.dir === 'blow' ? '吹' : '吸';
-    parts.push('<b>' + midiToName(info.midi) + '</b>' + dirTxt + '·' + (info.hole + 1) + '孔');
+    var label;
+    if (info.instrument === 'piano') {
+      label = '<b>' + midiToName(info.midi) + '</b>钢琴';
+    } else {
+      var dirTxt = info.dir === 'blow' ? '吹' : '吸';
+      label = '<b>' + midiToName(info.midi) + '</b>' + dirTxt + '·' + (info.hole + 1) + '孔';
+    }
+    parts.push(label);
   });
-  nowPlayingEl.innerHTML = parts.length
-    ? '正在发声：' + parts.join('，')
-    : '按下键盘开始吹吧～';
+  var html = parts.length ? '正在发声：' + parts.join('，') : (instrument === 'piano' ? '按下键盘开始弹吧～' : '按下键盘开始吹吧～');
+  nowPlayingEl.innerHTML = html;
+  if (pianoNowPlayingEl) pianoNowPlayingEl.innerHTML = html;
 }
 
 /* ---------- 8. 键盘事件 ---------- */
@@ -850,6 +1086,16 @@ KEYMAP['Semicolon'] = { hole: 9, dir: 'draw' };
 
 function onKeyDown(e) {
   if (e.code === 'Space') { e.preventDefault(); }
+  if (instrument === 'piano') {
+    if (e.repeat) return;
+    var m = PIANO_BY_CODE[e.code];
+    if (m != null) {
+      ensureAudio();
+      e.preventDefault();
+      startNotePiano(m, 'key:' + e.code);
+    }
+    return;
+  }
   if (e.repeat) {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { shiftDown = true; applyMods(); }
     if (e.code === 'Space') { spaceDown = true; applyMods(); }
@@ -866,6 +1112,12 @@ function onKeyDown(e) {
   else if (e.code === 'Space') { spaceDown = true; applyMods(); }
 }
 function onKeyUp(e) {
+  if (instrument === 'piano') {
+    if (PIANO_BY_CODE[e.code] != null) {
+      releaseNote('key:' + e.code);
+    }
+    return;
+  }
   var k = KEYMAP[e.code];
   if (k) {
     releaseNote('key:' + e.code);
@@ -884,7 +1136,8 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     noteToMidi: noteToMidi, midiToName: midiToName, midiToJianpu: midiToJianpu,
     MODES: MODES, SONGS: SONGS, findNote: findNote, findNoteChromatic: findNoteChromatic,
-    keyLabel: keyLabel, BLOW_KEYS: BLOW_KEYS, DRAW_KEYS: DRAW_KEYS
+    keyLabel: keyLabel, BLOW_KEYS: BLOW_KEYS, DRAW_KEYS: DRAW_KEYS,
+    PIANO_KEYS: PIANO_KEYS, PIANO_BY_CODE: PIANO_BY_CODE, pianoKeyFor: pianoKeyFor
   };
 }
 })();
