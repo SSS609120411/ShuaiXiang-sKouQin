@@ -114,7 +114,7 @@ var AudioEngine = {
     comp.attack.value = 0.003; comp.release.value = 0.25;
     var reverb = ctx.createConvolver();
     reverb.buffer = this._makeIR(1.7, 2.6);
-    var wet = ctx.createGain(); wet.gain.value = 0.26;
+    var wet = ctx.createGain(); wet.gain.value = 0.16;
     this.master = ctx.createGain();
     this._applyVolume();
     this.bus.connect(comp);
@@ -176,11 +176,11 @@ var AudioEngine = {
 
     // 泛音列（口琴簧片的明亮音色）
     var pGains = dir === 'draw'
-      ? [1, 0.62, 0.34, 0.22, 0.15, 0.11, 0.08, 0.06]
-      : [1, 0.50, 0.28, 0.18, 0.12, 0.09, 0.06, 0.045];
+      ? [1, 0.48, 0.23, 0.12, 0.075, 0.045, 0.025, 0.014]
+      : [1, 0.42, 0.20, 0.11, 0.065, 0.038, 0.022, 0.012];
     for (var i = 0; i < 8; i++) {
       var osc = ctx.createOscillator();
-      osc.type = 'sine';
+      osc.type = i === 0 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(f * (i + 1) * 0.994, t);
       osc.frequency.linearRampToValueAtTime(f * (i + 1), t + 0.03);
       osc.detune.value = (Math.random() * 2 - 1) * 3;
@@ -197,7 +197,7 @@ var AudioEngine = {
     saw.frequency.setValueAtTime(f * 0.994, t);
     saw.frequency.linearRampToValueAtTime(f, t + 0.03);
     var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3400;
-    var sg = ctx.createGain(); sg.gain.value = dir === 'draw' ? 0.10 : 0.06;
+    var sg = ctx.createGain(); sg.gain.value = dir === 'draw' ? 0.035 : 0.025;
     saw.connect(lp); lp.connect(sg); sg.connect(gGain);
     saw.start(t);
     voice.parts.push({ osc: saw, base: f });
@@ -309,15 +309,16 @@ var AudioEngine = {
 
     var voice = { midi: midi, dir: 'blow', instrument: 'piano', parts: [], stopT: Infinity };
     var gGain = ctx.createGain();
-    var pGains = [1, 0.55, 0.30, 0.17, 0.10, 0.06, 0.035, 0.02];
+    var pGains = [1, 0.38, 0.17, 0.085, 0.045, 0.024, 0.013, 0.007];
     for (var i = 0; i < 8; i++) {
       var n = i + 1;
       var fn = f * n * (1 + 0.0004 * n * n);   // 轻微非谐性，更像钢弦
       var osc = ctx.createOscillator();
-      osc.type = 'sine';
+      osc.type = 'triangle';
       osc.frequency.value = fn;
       var pg = ctx.createGain();
-      pg.gain.value = pGains[i];
+      pg.gain.setValueAtTime(pGains[i] * vel, t);
+      pg.gain.exponentialRampToValueAtTime(Math.max(0.0001, pGains[i] * vel * (i < 2 ? 0.22 : 0.08)), t + (i < 2 ? 1.8 : 0.75));
       osc.connect(pg);
       pg.connect(gGain);
       osc.start(t);
@@ -535,6 +536,7 @@ function initUI() {
     var cell = e.target.closest ? e.target.closest('.cell') : null;
     if (!cell) return;
     e.preventDefault();
+    if (harpEl.setPointerCapture) { try { harpEl.setPointerCapture(e.pointerId); } catch (err) {} }
     harpPressed = true;
     ensureAudio();
     var hole = parseInt(cell.getAttribute('data-hole'), 10);
@@ -573,6 +575,7 @@ function initUI() {
     var k = e.target.closest ? e.target.closest('.pkey') : null;
     if (!k) return;
     e.preventDefault();
+    if (pianoEl.setPointerCapture) { try { pianoEl.setPointerCapture(e.pointerId); } catch (err) {} }
     pianoPressed = true;
     ensureAudio();
     var midi = parseInt(k.getAttribute('data-midi'), 10);
@@ -603,6 +606,7 @@ function initUI() {
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', function () { releaseAllNotes(); shiftDown = spaceDown = false; });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { releaseAllNotes(); stopDemo(); } });
 
   $('practiceReset').addEventListener('click', function () { startPractice(); });
 
@@ -625,7 +629,7 @@ function initUI() {
   });
   player.addEventListener('error', function () {
     player.style.display = 'none';
-    $('audioHint').textContent = '原曲文件没找到：本地使用时请确认 mp3 文件名与 app.js 里一致；部署到网上时需要把这个 mp3 一起上传（放公开仓库有版权风险，建议仅自己练习用）。';
+    $('audioHint').textContent = '原曲音频无法加载。请确认文件存在且已获授权；不要把未获授权的录音上传到公开网站。';
   });
 }
 
@@ -636,7 +640,7 @@ function updateModeUI() {
   });
   $('modeHint').innerHTML = mode === 'diatonic'
     ? '按住 <kbd>Shift</kbd> 压音（蓝调弯音）'
-    : '按住 <kbd>空格</kbd> 推键（升半音）';
+    : '简化模拟：按住 <kbd>空格</kbd> 整体升半音';
 }
 function updateControlsUI() {
   $('tremolo').checked = AudioEngine.tremolo;
@@ -783,7 +787,7 @@ function renderSheet() {
     html += '</div>';
   });
   if (gapCount > 0) {
-    html = '<div class="sheet-warn">⚠️ 当前调性有 ' + gapCount + ' 个音在十孔口琴上吹不出来——点击上方切到「半音阶口琴」模式，即可跟原曲同调演奏</div>' + html;
+    html = '<div class="sheet-warn">⚠️ 当前调性有 ' + gapCount + ' 个音在十孔口琴上吹不出来——切到「半音阶模拟」即可练习</div>' + html;
   }
   sheetEl.innerHTML = html;
   sheetEl._flat = flat;
@@ -948,6 +952,12 @@ function onPracticeNote(midi) {
 function ensureAudio() {
   AudioEngine.ensure();
   if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') AudioEngine.ctx.resume();
+  if (!AudioEngine.ctx) {
+    var target = instrument === 'piano' ? pianoNowPlayingEl : nowPlayingEl;
+    if (target) target.textContent = '此浏览器不支持 Web Audio，无法播放声音。请尝试更新版 Chrome、Edge 或 Safari。';
+    return false;
+  }
+  return true;
 }
 
 function startNote(hole, dir, id) {
@@ -1078,6 +1088,8 @@ for (var i = 0; i < 10; i++) {
 KEYMAP['Semicolon'] = { hole: 9, dir: 'draw' };
 
 function onKeyDown(e) {
+  var active = document.activeElement;
+  if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(active.tagName))) return;
   if (e.code === 'Space') { e.preventDefault(); }
   if (instrument === 'piano') {
     if (e.repeat) return;
