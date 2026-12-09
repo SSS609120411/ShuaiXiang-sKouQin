@@ -39,13 +39,13 @@ var MODES = {
     name: '十孔口琴（C调）',
     blow: ['C4','E4','G4','C5','E5','G5','C6','E6','G6','C7'],
     draw: ['D4','G4','B4','D5','F5','A5','B5','D6','F6','A6'],
-    drawBend: [1,1,3,1,0,1,0,0,0,0],   // 各孔吸气压音最大半音数
-    blowBend: [0,0,0,0,0,0,1,1,1,2]    // 各孔吹气压音最大半音数
+    drawBend: [2,2,2,2,1,2,0,0,0,0],   // Richter C 调各孔吸气压音最大半音数
+    blowBend: [0,0,0,0,0,0,0,1,1,2]   // Richter C 调各孔吹气压音最大半音数
   },
   chromatic: {
-    name: '半音阶口琴（C调·10孔简版）',
-    blow: ['C4','E4','G4','C5','E5','G5','C6','E6','G6','C7'],
-    draw: ['D4','F4','A4','B4','D5','F5','A5','B5','D6','F6'],
+    name: '半音阶口琴（C调·12孔）',
+    blow: ['C4','E4','G4','C5','C5','E5','G5','C6','C6','E6','G6','C7'],
+    draw: ['D4','F4','A4','B4','D5','F5','A5','B5','D6','F6','A6','B6'],
     slideSemis: 1                        // 推键（空格）升半音
   }
 };
@@ -57,20 +57,20 @@ function getLayout(mode) {
 /* 找某个音在琴上的位置（吹优先，取最低孔位） */
 function findNote(mode, midi) {
   var L = getLayout(mode);
-  for (var h = 0; h < 10; h++) { if (L.blow[h] === midi) return { hole: h, dir: 'blow' }; }
-  for (var h2 = 0; h2 < 10; h2++) { if (L.draw[h2] === midi) return { hole: h2, dir: 'draw' }; }
+  for (var h = 0; h < L.blow.length; h++) { if (L.blow[h] === midi) return { hole: h, dir: 'blow' }; }
+  for (var h2 = 0; h2 < L.draw.length; h2++) { if (L.draw[h2] === midi) return { hole: h2, dir: 'draw' }; }
   return null;
 }
 function keyLabel(dir, hole) {
-  return dir === 'blow' ? BLOW_KEYS[hole] : DRAW_KEYS[hole];
+  return (dir === 'blow' ? BLOW_KEYS[hole] : DRAW_KEYS[hole]) || '点击';
 }
 /* 半音阶模式带推键找音：优先不用推键，其次按住推键（+1 半音） */
 function findNoteChromatic(midi) {
   var L = getLayout('chromatic');
-  for (var h = 0; h < 10; h++) { if (L.blow[h] === midi) return { hole: h, dir: 'blow', slide: false }; }
-  for (var h2 = 0; h2 < 10; h2++) { if (L.draw[h2] === midi) return { hole: h2, dir: 'draw', slide: false }; }
-  for (var h3 = 0; h3 < 10; h3++) { if (L.blow[h3] === midi - 1) return { hole: h3, dir: 'blow', slide: true }; }
-  for (var h4 = 0; h4 < 10; h4++) { if (L.draw[h4] === midi - 1) return { hole: h4, dir: 'draw', slide: true }; }
+  for (var h = 0; h < L.blow.length; h++) { if (L.blow[h] === midi) return { hole: h, dir: 'blow', slide: false }; }
+  for (var h2 = 0; h2 < L.draw.length; h2++) { if (L.draw[h2] === midi) return { hole: h2, dir: 'draw', slide: false }; }
+  for (var h3 = 0; h3 < L.blow.length; h3++) { if (L.blow[h3] === midi - 1) return { hole: h3, dir: 'blow', slide: true }; }
+  for (var h4 = 0; h4 < L.draw.length; h4++) { if (L.draw[h4] === midi - 1) return { hole: h4, dir: 'draw', slide: true }; }
   return null;
 }
 
@@ -628,6 +628,11 @@ function initUI() {
     $('audioHint').textContent = '';
   });
   player.addEventListener('error', function () {
+    if (currentSong && currentSong.audio && !audioFallbackTried) {
+      audioFallbackTried = true;
+      player.src = encodeURI('../' + currentSong.audio);
+      return;
+    }
     player.style.display = 'none';
     $('audioHint').textContent = '原曲音频无法加载。请确认文件存在且已获授权；不要把未获授权的录音上传到公开网站。';
   });
@@ -640,7 +645,7 @@ function updateModeUI() {
   });
   $('modeHint').innerHTML = mode === 'diatonic'
     ? '按住 <kbd>Shift</kbd> 压音（蓝调弯音）'
-    : '简化模拟：按住 <kbd>空格</kbd> 整体升半音';
+    : '12孔半音阶：按住 <kbd>空格</kbd> 推键升半音';
 }
 function updateControlsUI() {
   $('tremolo').checked = AudioEngine.tremolo;
@@ -665,39 +670,48 @@ function updateInstrumentUI() {
 /* 建口琴孔 */
 function buildHarp() {
   var L = getLayout(mode);
+  harpEl.style.gridTemplateColumns = 'repeat(' + L.blow.length + ', minmax(0, 1fr))';
   var html = '';
-  for (var h = 0; h < 10; h++) {
+  for (var h = 0; h < L.blow.length; h++) {
     html += '<div class="hole" id="hole' + h + '">'
       + '<div class="cell blow" data-hole="' + h + '" data-dir="blow">'
       + '<span class="note">' + midiToName(L.blow[h]) + '</span>'
-      + '<span class="key">' + BLOW_KEYS[h] + ' 吹</span>'
+      + '<span class="key">' + (BLOW_KEYS[h] || '点击') + ' 吹</span>'
       + '</div>'
       + '<div class="cell draw" data-hole="' + h + '" data-dir="draw">'
       + '<span class="note">' + midiToName(L.draw[h]) + '</span>'
-      + '<span class="key">' + DRAW_KEYS[h] + ' 吸</span>'
+      + '<span class="key">' + (DRAW_KEYS[h] || '点击') + ' 吸</span>'
       + '</div>'
       + '</div>';
   }
   harpEl.innerHTML = html;
 }
 
-/* 建钢琴（C4–C6 两个八度）。黑键位置用纯比例计算，不依赖测量，
-   这样即使面板初始隐藏，10 个黑键也能正确铺开 */
+/* 建标准 88 键钢琴（A0–C8）。电脑键盘仍映射 C4–C6，其他琴键可点击演奏。 */
 function buildPiano() {
-  var whites = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84];       // 15 个白键
-  var blackAfter = { 61:1, 63:2, 66:4, 68:5, 70:6, 73:8, 75:9, 78:11, 80:12, 82:13 }; // 黑键位于第 N 个白键的右边界
+  var whites = [], blacks = [];
+  for (var midi = 21; midi <= 108; midi++) {
+    var pc = midi % 12;
+    if (pc === 1 || pc === 3 || pc === 6 || pc === 8 || pc === 10) blacks.push(midi);
+    else whites.push(midi);
+  }
   var html = '';
   whites.forEach(function (m) {
-    html += '<div class="pkey white" data-midi="' + m + '"><span class="lbl">' + midiToName(m) + ' · ' + pianoKeyFor(m) + '</span></div>';
+    var key = pianoKeyFor(m);
+    html += '<div class="pkey white" data-midi="' + m + '" aria-label="' + midiToName(m) + (key ? '，键盘 ' + key : '') + '" title="' + midiToName(m) + (key ? ' · ' + key : '') + '"><span class="lbl">' + midiToName(m) + (key ? ' · ' + key : '') + '</span></div>';
   });
   pianoEl.innerHTML = html;
-  Object.keys(blackAfter).forEach(function (m) {
-    var leftPct = (blackAfter[m] / whites.length) * 100;
+  blacks.forEach(function (m) {
+    var whitesBefore = whites.filter(function (w) { return w < m; }).length;
+    var leftPct = (whitesBefore / whites.length) * 100;
     var el = document.createElement('div');
     el.className = 'pkey black';
     el.setAttribute('data-midi', m);
+    el.setAttribute('aria-label', midiToName(m) + (key ? '，键盘 ' + key : ''));
+    el.title = midiToName(m) + (key ? ' · ' + key : '');
     el.style.left = leftPct + '%';
-    el.innerHTML = '<span class="lbl">' + pianoKeyFor(parseInt(m, 10)) + '</span>';
+    var key = pianoKeyFor(m);
+    el.innerHTML = '<span class="lbl">' + midiToName(m) + (key ? ' · ' + key : '') + '</span>';
     pianoEl.appendChild(el);
   });
 }
@@ -787,7 +801,7 @@ function renderSheet() {
     html += '</div>';
   });
   if (gapCount > 0) {
-    html = '<div class="sheet-warn">⚠️ 当前调性有 ' + gapCount + ' 个音在十孔口琴上吹不出来——切到「半音阶模拟」即可练习</div>' + html;
+    html = '<div class="sheet-warn">⚠️ 当前调性有 ' + gapCount + ' 个音超出十孔 C 调音列——切到「12孔半音阶」即可练习</div>' + html;
   }
   sheetEl.innerHTML = html;
   sheetEl._flat = flat;
@@ -811,6 +825,7 @@ function renderKeySelect() {
 
 /* 原曲试听播放器 */
 var audioLoadedFor = null;
+var audioFallbackTried = false;
 function updateAudio() {
   var panel = $('songAudio'), player = $('audioPlayer'), meta = $('audioMeta');
   if (!panel) return;
@@ -819,6 +834,7 @@ function updateAudio() {
     meta.textContent = currentSong.id === 'wozai' ? '（自动检测：F大调 · 速度约70 · 4分09秒）' : '';
     if (audioLoadedFor !== currentSong.id) {
       audioLoadedFor = currentSong.id;
+      audioFallbackTried = false;
       player.style.display = '';
       $('audioHint').textContent = '';
       player.src = encodeURI(currentSong.audio);
@@ -1039,7 +1055,8 @@ function applyMods() {
 }
 
 function updateHoleUI() {
-  for (var h = 0; h < 10; h++) {
+  var holes = harpEl ? harpEl.querySelectorAll('.hole') : [];
+  for (var h = 0; h < holes.length; h++) {
     var el = document.getElementById('hole' + h);
     if (!el) continue;
     var blowOn = false, drawOn = false;

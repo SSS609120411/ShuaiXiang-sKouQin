@@ -22,8 +22,8 @@
       <button class="inst-btn" data-inst="piano"><span class="ic">🎹</span>钢琴</button>
     </div>
     <div class="sub-modes" id="harpSubModes">
-      <button class="mode-btn active" data-mode="diatonic">十孔口琴</button>
-      <button class="mode-btn" data-mode="chromatic">半音阶模拟</button>
+      <button class="mode-btn active" data-mode="diatonic">十孔布鲁斯（C调）</button>
+      <button class="mode-btn" data-mode="chromatic">12孔半音阶（C调）</button>
       <span class="mode-hint" id="modeHint">按住 <kbd>Shift</kbd> 压音（弯音）</span>
     </div>
   </section>
@@ -35,7 +35,7 @@
   </section>
 
   <section class="panel" id="pianoPanel" hidden>
-    <div class="panel-title">🎹 钢琴 <span class="tiny">点琴键或用键盘弹（C4–C6 两个八度）</span></div>
+    <div class="panel-title">🎹 标准钢琴 <span class="tiny">88 键 · A0–C8 · 可横向滚动；点琴键或用键盘弹奏</span></div>
     <div class="piano"><div class="piano-keys" id="piano"><!-- JS 生成 --></div></div>
     <div class="now-playing" id="pianoNowPlaying">按下键盘开始弹吧～</div>
   </section>
@@ -53,14 +53,14 @@
       <tr><th>吸气（吸）</th><td><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd><kbd>G</kbd><kbd>H</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd></td></tr>
     </table>
     <p class="tips">
-      💡 十孔口琴：按住 <kbd>Shift</kbd> 的同时吹吸，可以“压音”做出蓝调弯音；
-      半音阶模拟：按住 <kbd>空格</kbd> 整体升半音（便于移调练习，不代表真实半音阶口琴孔位）。
+      💡 十孔布鲁斯采用标准 C 调 Richter 音列，按住 <kbd>Shift</kbd> 可模拟可压音孔位的弯音；
+      12孔半音阶采用标准 C 调音列，按住 <kbd>空格</kbd> 推键升半音。电脑键盘映射前 10 孔，第 11、12 孔请点击琴孔。
       鼠标或手指直接点按琴孔也可以吹。同时按多个键还能吹和弦！
     </p>
   </section>
 
   <section class="panel keys-help" id="pianoKeysHelp" hidden>
-    <h2>⌨️ 钢琴键盘布局 <span class="tiny">（白键在下排，黑键在上排）</span></h2>
+    <h2>⌨️ 钢琴电脑键位 <span class="tiny">（屏幕钢琴为标准 88 键；电脑键盘映射 C4–C6）</span></h2>
     <table class="keys-table">
       <tr><th>黑键</th><td><kbd>S</kbd><kbd>D</kbd><kbd class="gap">G</kbd><kbd>H</kbd><kbd>J</kbd><span class="tiny">+</span><kbd>2</kbd><kbd>3</kbd><kbd class="gap">5</kbd><kbd>6</kbd><kbd>7</kbd></td></tr>
       <tr><th>白键</th><td><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd><kbd>B</kbd><kbd>N</kbd><kbd>M</kbd><span class="tiny">+</span><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd><kbd>T</kbd><kbd>Y</kbd><kbd>U</kbd><kbd>I</kbd></td></tr>
