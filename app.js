@@ -102,7 +102,6 @@ var AudioEngine = {
 
   ensure: function () {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
       return;
     }
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -128,6 +127,27 @@ var AudioEngine = {
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
     var d = this.noiseBuf.getChannelData(0);
     for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  },
+
+  /* iOS Safari 要求从真实用户手势中创建并恢复 AudioContext。 */
+  unlockFromGesture: function () {
+    this.ensure();
+    var ctx = this.ctx;
+    if (!ctx) return Promise.reject(new Error('Web Audio is unavailable'));
+    try {
+      // 轻量静音源让较旧的 iOS Safari 也能把首次触摸识别为音频解锁。
+      var src = ctx.createBufferSource();
+      var silent = ctx.createBuffer(1, 1, ctx.sampleRate);
+      var mute = ctx.createGain();
+      mute.gain.value = 0;
+      src.buffer = silent;
+      src.connect(mute);
+      mute.connect(ctx.destination);
+      src.start(0);
+      src.onended = function () { try { src.disconnect(); mute.disconnect(); } catch (e) {} };
+    } catch (e) {}
+    if (ctx.state === 'suspended') return ctx.resume();
+    return Promise.resolve();
   },
 
   _makeIR: function (seconds, decay) {
@@ -456,6 +476,7 @@ var SONGS = [
 /* ---------- 6. UI ---------- */
 var $ = function (id) { return document.getElementById(id); };
 var harpEl, pianoEl, sheetEl, cardsEl, hudEl, progressEl, nowPlayingEl, pianoNowPlayingEl;
+var audioUnlocking = false;
 
 function initUI() {
   harpEl = $('harp'); pianoEl = $('piano'); sheetEl = $('sheet'); cardsEl = $('songCards');
@@ -966,18 +987,35 @@ function onPracticeNote(midi) {
 
 /* ---------- 7. 演奏交互 ---------- */
 function ensureAudio() {
-  AudioEngine.ensure();
-  if (AudioEngine.ctx && AudioEngine.ctx.state === 'suspended') AudioEngine.ctx.resume();
+  var resumed;
+  try { resumed = AudioEngine.unlockFromGesture(); }
+  catch (e) { resumed = Promise.reject(e); }
   if (!AudioEngine.ctx) {
-    var target = instrument === 'piano' ? pianoNowPlayingEl : nowPlayingEl;
-    if (target) target.textContent = '此浏览器不支持 Web Audio，无法播放声音。请尝试更新版 Chrome、Edge 或 Safari。';
+    setAudioStatus('此浏览器不支持网页音频，请更新 Safari 或尝试其他浏览器。');
     return false;
+  }
+  if (AudioEngine.ctx.state !== 'running') {
+    audioUnlocking = true;
+    setAudioStatus('正在启用声音…如果仍无声，请再点一次琴键并检查手机静音/音量设置。');
+    Promise.resolve(resumed).then(function () {
+      audioUnlocking = false;
+      if (AudioEngine.ctx && AudioEngine.ctx.state === 'running') updateNowPlaying();
+      else setAudioStatus('声音未能启用，请再点一次琴键，并检查手机静音/音量设置。');
+    }).catch(function () {
+      audioUnlocking = false;
+      setAudioStatus('声音未能启用，请再点一次琴键，并检查手机静音/音量设置。');
+    });
   }
   return true;
 }
 
+function setAudioStatus(message) {
+  var target = instrument === 'piano' ? pianoNowPlayingEl : nowPlayingEl;
+  if (target) target.textContent = message;
+}
+
 function startNote(hole, dir, id) {
-  ensureAudio();
+  if (!ensureAudio()) return;
   var L = getLayout(mode);
   var midi = dir === 'blow' ? L.blow[hole] : L.draw[hole];
   if (AudioEngine.held.size >= 10) {
@@ -999,7 +1037,7 @@ function startNote(hole, dir, id) {
 }
 
 function startNotePiano(midi, id) {
-  ensureAudio();
+  if (!ensureAudio()) return;
   if (AudioEngine.held.size >= 10) {
     var firstKey = AudioEngine.held.keys().next().value;
     var old = AudioEngine.held.get(firstKey);
@@ -1079,6 +1117,7 @@ function updatePianoUI() {
   });
 }
 function updateNowPlaying() {
+  if (audioUnlocking || (AudioEngine.ctx && AudioEngine.ctx.state !== 'running')) return;
   var parts = [];
   AudioEngine.held.forEach(function (info) {
     var label;
