@@ -9,14 +9,38 @@
 <body>
 <div class="bg-blob b1"></div>
 <div class="bg-blob b2"></div>
-<div class="wrap">
+<div class="app-shell">
+  <aside class="sidebar" aria-label="页面侧边栏">
+    <a class="brand" href="#home"><span class="brand-icon">♫</span><span>音悦小屋<small>ONLINE MUSIC STUDIO</small></span></a>
+    <div class="side-label">主题风格</div>
+    <div class="theme-switcher" role="group" aria-label="选择界面主题">
+      <button class="theme-btn active" data-theme-choice="light" aria-pressed="true"><span>☀️</span>浅色</button>
+      <button class="theme-btn" data-theme-choice="dark" aria-pressed="false"><span>🌙</span>深色</button>
+      <button class="theme-btn" data-theme-choice="dream" aria-pressed="false"><span>🌸</span>梦幻粉</button>
+    </div>
+    <div class="side-label nav-label">快速前往</div>
+    <nav class="side-nav" aria-label="页面导航">
+      <a href="#instruments"><span>🎼</span>选择乐器</a>
+      <a href="#harpPanel"><span>🪗</span>演奏区域</a>
+      <a href="#controls"><span>🎚️</span>声音设置</a>
+      <a href="#songs"><span>📖</span>曲谱跟练</a>
+    </nav>
+    <section class="quote-card" aria-labelledby="quoteTitle">
+      <div class="quote-heading" id="quoteTitle"><span>✦</span> 每日一言</div>
+      <blockquote id="dailyQuote">音乐是灵魂的语言。</blockquote>
+      <div class="quote-author" id="quoteAuthor">— 柏拉图</div>
+      <button class="quote-refresh" id="refreshQuote" type="button">↻ 换一句</button>
+    </section>
+    <div class="sidebar-note">留一点时间，听见心里的旋律。</div>
+  </aside>
+  <main class="wrap" id="home">
 
   <header class="top">
     <h1><span class="grad">🎵 网上乐器</span></h1>
     <p class="subtitle">键盘吹口琴 · 键盘弹钢琴 · 免费自学 · 无需安装</p>
   </header>
 
-  <section class="panel inst-panel">
+  <section class="panel inst-panel" id="instruments">
     <div class="inst-tabs">
       <button class="inst-btn active" data-inst="harp"><span class="ic">🎵</span>口琴</button>
       <button class="inst-btn" data-inst="piano"><span class="ic">🎹</span>钢琴</button>
@@ -40,7 +64,7 @@
     <div class="now-playing" id="pianoNowPlaying">按下键盘开始弹吧～</div>
   </section>
 
-  <section class="panel controls">
+  <section class="panel controls" id="controls">
     <label class="chk" id="tremoloWrap"><input type="checkbox" id="tremolo"> 复音口琴音色（加颤音）</label>
     <label class="vol">🔊 音量 <input type="range" id="volume" min="0" max="100" value="70"></label>
     <button class="hold-btn" id="bendBtn" title="触屏用户：按住此键=压音/推键">🎤 压音/推键（按住）</button>
@@ -71,7 +95,7 @@
     </p>
   </section>
 
-  <section class="panel songs">
+  <section class="panel songs" id="songs">
     <h2>📖 曲谱跟练 <span class="tiny">先点“▶ 试听”，再点“🎯 跟练”跟着按</span></h2>
     <div class="song-cards" id="songCards"><!-- JS 生成 --></div>
     <div class="song-audio" id="songAudio" hidden>
@@ -93,6 +117,7 @@
     <p>《我只在乎你》曲谱据公开简谱（1=F，邓丽君版）转写并支持 C/F 调切换，仅供练习。</p>
   </footer>
 
+</main>
 </div>
 <script src="app.js"></script>
 </body>

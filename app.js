@@ -483,6 +483,49 @@ function initUI() {
   hudEl = $('practiceHud'); progressEl = $('progress');
   nowPlayingEl = $('nowPlaying'); pianoNowPlayingEl = $('pianoNowPlaying');
 
+  // 主题与每日一言
+  var themes = ['light', 'dark', 'dream'];
+  var quotes = [
+    ['愿你心里有光，手边有琴，日子有回响。', '原创 · 音悦小屋'],
+    ['喜欢的旋律，要留给喜欢的人听。', '原创 · 音悦小屋'],
+    ['生活偶尔跑调，也可以慢慢弹回温柔。', '原创 · 音悦小屋'],
+    ['把想念吹成一段旋律，风会替你送达。', '原创 · 音悦小屋'],
+    ['愿每一次按下琴键，都离快乐近一点。', '原创 · 音悦小屋'],
+    ['星光落进琴声里，夜晚便有了形状。', '原创 · 音悦小屋'],
+    ['心动像一段前奏，轻轻响起，就不想错过。', '原创 · 音悦小屋'],
+    ['不必急着抵达，沿途的旋律也值得收藏。', '原创 · 音悦小屋'],
+    ['和你分享的每个音符，都比独奏更动听。', '原创 · 音悦小屋'],
+    ['今天也要温柔一点，像月光落在琴键上。', '原创 · 音悦小屋'],
+    ['音乐替说不出口的话，找到了一种声音。', '原创 · 音悦小屋'],
+    ['愿你所爱之事，都有轻快的节拍。', '原创 · 音悦小屋']
+  ];
+  var activeQuote = -1;
+  function showQuote(index) {
+    if (index < 0) index = Math.floor(Math.random() * quotes.length);
+    if (quotes.length > 1 && index === activeQuote) index = (index + 1 + Math.floor(Math.random() * (quotes.length - 1))) % quotes.length;
+    activeQuote = index;
+    $('dailyQuote').textContent = '“' + quotes[index][0] + '”';
+    $('quoteAuthor').textContent = '— ' + quotes[index][1];
+  }
+  function setTheme(theme) {
+    if (themes.indexOf(theme) === -1) theme = 'light';
+    document.body.setAttribute('data-theme', theme);
+    Array.prototype.forEach.call(document.querySelectorAll('.theme-btn'), function (btn) {
+      var selected = btn.getAttribute('data-theme-choice') === theme;
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    });
+    try { localStorage.setItem('hk_theme', theme); } catch (e) {}
+  }
+  var savedTheme = 'light';
+  try { savedTheme = localStorage.getItem('hk_theme') || 'light'; } catch (e) {}
+  setTheme(savedTheme);
+  showQuote(-1);
+  Array.prototype.forEach.call(document.querySelectorAll('.theme-btn'), function (btn) {
+    btn.addEventListener('click', function () { setTheme(btn.getAttribute('data-theme-choice')); });
+  });
+  $('refreshQuote').addEventListener('click', function () { showQuote(-1); });
+
   // 恢复偏好
   try {
     if (localStorage.getItem('hk_mode') === 'chromatic') mode = 'chromatic';
