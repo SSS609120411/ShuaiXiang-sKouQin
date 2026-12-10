@@ -487,6 +487,56 @@ body[data-theme="dream"] .inst-btn.active { background:linear-gradient(135deg,#e
   header.top h1 { font-size:27px; }
   .panel { padding:14px; border-radius:15px; }
 }
+@media (max-width: 700px) {
+  html { scroll-padding-top: 12px; }
+  .harp { padding:9px 7px; gap:5px; border-width:2px; border-radius:18px; grid-template-columns:repeat(5,minmax(0,1fr)) !important; }
+  .harp[data-holes="12"] { grid-template-columns:repeat(6,minmax(0,1fr)) !important; }
+  .hole { min-width:0; border-radius:8px; }
+  .hole .cell { min-height:48px; padding:5px 1px; gap:1px; }
+  .hole .cell .note { font-size:12px; }
+  .hole .cell .key { font-size:9px; }
+  .inst-panel { gap:10px; }
+  .inst-tabs { gap:8px; }
+  .inst-btn { min-height:46px; }
+  .sub-modes { gap:6px; }
+  .mode-btn { min-height:38px; padding:7px 11px; }
+  .mode-hint { flex-basis:100%; margin:2px 0 0 3px; }
+  .controls { align-items:stretch; gap:12px; }
+  .controls label { justify-content:space-between; min-height:40px; }
+  .controls input[type="range"] { flex:1; max-width:190px; }
+  .hold-btn { min-height:42px; }
+  .keys-help { overflow:hidden; }
+  .keys-table { display:block; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .keys-table th { min-width:85px; }
+  .keys-table td { min-width:470px; }
+  .tips { line-height:1.75; }
+  .song-cards { display:grid; grid-template-columns:1fr; gap:9px; }
+  .song-card { min-width:0; padding:12px; }
+  .song-card button { min-height:42px; }
+  .song-audio { gap:7px; }
+  .song-audio audio { min-width:0; width:100%; flex-basis:100%; }
+  .key-select { gap:6px; }
+  .key-btn { min-height:38px; }
+  .sheet { justify-content:flex-start; gap:7px; padding:10px; }
+  .phrase { gap:5px; margin-right:4px; }
+  .chip { width:48px; padding:6px 3px; }
+  .chip .jp { font-size:18px; }
+  .practice-hud { flex-wrap:wrap; }
+  .foot { padding:0 5px; }
+}
+@media (max-width: 380px) {
+  .wrap { padding-inline:10px; }
+  .panel { padding:12px; }
+  .sidebar { padding-inline:12px; }
+  header.top h1 { font-size:24px; }
+  header.top .subtitle { font-size:12px; letter-spacing:0; }
+  .theme-btn { font-size:11px; }
+  .quote-card blockquote { font-size:12px; }
+  .harp { gap:3px; padding:7px 5px; }
+  .hole .cell { min-height:43px; }
+  .hole .cell .key { font-size:8px; }
+  .keys-table th { min-width:74px; }
+}
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { scroll-behavior:auto !important; animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
 }
